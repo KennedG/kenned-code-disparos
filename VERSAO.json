@@ -1,8 +1,12 @@
 {
-  "tag": "v2.3.2-r9",
-  "installer": "Kenned-Code-Disparos-Setup-2.3.2-Interface-R9-x64.exe",
-  "installerSha256": "e82d56c6e787eebff6b0880f8e1fd37a87a74f243e9dfbd2a13879d2683212d2",
-  "sourceRecoveredFromInstaller": false,
-  "packagedSourceFilesAudited": 124,
-  "latestRecommended": true
+  "tag": "v2.3.2-r12",
+  "installer": "Kenned-Code-Disparos-Setup-x64.exe",
+  "installerSha256": "e07a66806f723b099b90d666b7855c93feb93be3ddc8da4937121274a1cbb655",
+  "asarSha256": "7e001b5fba0ec79a64ade8566942261aee563d4d72a3413e78740effc1c093d5",
+  "packagedSourceFilesAudited": 135,
+  "latestRecommended": false,
+  "validationStatus": "candidate; real WhatsApp and physical Windows pending",
+  "automatedTests": 1490,
+  "automatedPassed": 1490,
+  "distribution": "repository downloads directory; Drive quota and release asset API blocked"
 }

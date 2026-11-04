@@ -1,0 +1,54 @@
+{
+  "revision": "revisao-integrada-r12",
+  "automated": {
+    "tests": 1490,
+    "passed": 1490,
+    "failed": 0,
+    "durationMs": 193105.632264,
+    "transport": "controlled/simulated",
+    "log": "r12-verified-tests.log"
+  },
+  "desktopFacade": {
+    "flows": 9,
+    "passed": 9,
+    "physicalWindows": false
+  },
+  "packagedUI": {
+    "passed": true,
+    "runtime": "Electron Linux/Xvfb",
+    "screens": 16,
+    "transport": "simulated",
+    "log": "r12-gui-packaged-final.log"
+  },
+  "packagedDependencyImport": {
+    "passed": true,
+    "actualBaileysLoaded": true,
+    "rustWasmVerified": true,
+    "xlsxGenerated": true
+  },
+  "realWhatsApp": {
+    "connected": false,
+    "accepted": false,
+    "delivered": false,
+    "handsetReceiptVerified": false
+  },
+  "physicalWindowsInstall": false,
+  "multiDaySoak": false,
+  "sourceCommit": "ee8c445eb3ea4e79ae281c6b333734b7825c8784",
+  "driveUpload": {
+    "status": "blocked",
+    "code": "storageQuotaExceeded",
+    "previousReleaseArchived": false
+  },
+  "installer": {
+    "installerName": "Kenned-Code-Disparos-Setup-x64.exe",
+    "installerBytes": 97001537,
+    "installerSha256": "e07a66806f723b099b90d666b7855c93feb93be3ddc8da4937121274a1cbb655",
+    "asarSha256": "7e001b5fba0ec79a64ade8566942261aee563d4d72a3413e78740effc1c093d5",
+    "outerCRC": "passed",
+    "innerCRC": "passed",
+    "embeddedPayloadMatchesTestedASAR": true,
+    "physicalWindowsInstallTested": false
+  },
+  "packagedSourceMatched": 135
+}

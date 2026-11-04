@@ -1,8 +1,8 @@
 # Versões publicadas
 
-Revisão mais recente: **Kenned Code Disparos 2.3.2 R10 (homologação real pendente)** e **Automação Comunidade 1.0.1**.
+Revisão integrada disponível para validação. WhatsApp real e Windows físico ainda dependem de homologação no ambiente autorizado. A versão anterior do Drive continua preservada; os novos uploads foram bloqueados por armazenamento cheio.
 
-O código está hospedado no GitHub. Os instaladores permanecem no Google Drive, sujeitos às permissões existentes. Nenhum anexo binário de instalador foi enviado ao GitHub: o serviço de uploads recusou a autenticação desta conexão.
+O instalador desta revisão está em [downloads/Kenned-Code-Disparos-Setup-x64.exe](downloads/Kenned-Code-Disparos-Setup-x64.exe), com código-fonte, hashes, instruções e evidências. A API de anexos de releases retornou HTTP 401; os arquivos foram distribuídos pelo próprio repositório público autorizado.
 
 | Aplicativo | Versão | GitHub | Instalador no Drive |
 |---|---|---|---|

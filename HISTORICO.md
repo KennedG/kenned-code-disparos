@@ -1,6 +1,6 @@
 # Histórico de versões
 
-Atual recomendada: **2.3.2 R9**. Preparação R6 não publicada e excluída.
+Revisão mais recente para validação: **v2.3.2-r12**. Não substitui homologação de WhatsApp real ou Windows físico. A escolha da versão vigente no Drive continua registrada separadamente.
 
 - v1.0.0
 - v1.0.1

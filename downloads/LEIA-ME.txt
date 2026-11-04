@@ -1,0 +1,10 @@
+Kenned Code Disparos — revisão integrada para validação
+
+Instalador: Kenned-Code-Disparos-Setup-x64.exe
+Encerre o aplicativo pela bandeja antes de atualizar. Preserve a pasta de dados e faça backup.
+Leia ATUALIZAR-E-RECUPERAR.md e RELATORIO-DA-REVISAO.md.
+
+1.490 testes automatizados aprovados. Transporte dos testes controlado/simulado.
+Não houve envio real, teste físico no Windows ou ensaio de vários dias.
+Confira estes pontos no seu ambiente antes de distribuir para produção.
+A integração Baileys é não oficial.
