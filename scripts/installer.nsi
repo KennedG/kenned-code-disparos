@@ -26,8 +26,6 @@ Var LegacyExecutableOwned
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_RUN "$INSTDIR\Kenned Code Disparos.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "Abrir Kenned Code Disparos"
-!define MUI_ICON "${PROJECT_DIR}/assets/icon.ico"
-!define MUI_UNICON "${PROJECT_DIR}/assets/icon.ico"
 !define MUI_WELCOMEPAGE_TITLE "Sua rotina mais organizada"
 !define MUI_WELCOMEPAGE_TEXT "Instale o Kenned Code Disparos para organizar campanhas, buscas e oportunidades.$\r$\n$\r$\nAntes de continuar, encerre o aplicativo, inclusive pela bandeja. Nas atualizações, seus dados e configurações locais serão preservados.$\r$\n$\r$\nA conexão e os envios dependem de internet e de uma sessão válida do WhatsApp."
 !define MUI_FINISHPAGE_TITLE "Tudo pronto para começar"

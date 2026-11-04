@@ -23,6 +23,14 @@ class CampaignPreparation {
     this.entry = null; this.metrics.retainedBytes = 0;
   }
   async prepare(target, item, media, { signal, maxBytes = 8 * 1048576 } = {}) {
+    // A cancelled disk read may still be settling in the OS. Do not allocate
+    // another speculative buffer until it finishes, even after a timeout.
+    if (this.preparing) return null;
+    this.preparing = true;
+    try { return await this._prepare(target,item,media,{signal,maxBytes}); }
+    finally { this.preparing = false; }
+  }
+  async _prepare(target, item, media, { signal, maxBytes }) {
     this.discard();
     if (!['image', 'video', 'document'].includes(item?.type)) return null;
     checkSignal(signal);
