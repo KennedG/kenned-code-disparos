@@ -1,3 +1,4 @@
+const controlledReadiness=require('./fixtures/wa-readiness.cjs');
 'use strict';
 
 // Actual adapter and SQLite, with a controlled Baileys socket only. These
@@ -38,12 +39,12 @@ async function fixture(t) {
       return socket;
     }
   };
-  const config = { store, credentialsDir: path.join(dir, 'credentials'), runtimePlatform: 'win32', loadLibrary: async () => library,
+  const config = { store, credentialsDir: path.join(dir, 'credentials'), runtimePlatform: 'win32', loadLibrary: async () => controlledReadiness(library),
     safeStorage: { isEncryptionAvailable: () => true, encryptString: text => Buffer.from(text), decryptString: bytes => bytes.toString() }, ackTimeoutMs: 25 };
   const adapter = new WhatsAppAdapter(config);
   adapter.on('incoming', value => incoming.push(value));
   adapter.on('transportDiagnostic', value => diagnostics.push(value));
-  await adapter.connect(); socket.ev.emit('connection.update', { connection: 'open' });
+  await adapter.connect(); socket.ev.emit('connection.update', { connection: 'open' }); await new Promise(resolve=>setImmediate(resolve));
   const emit = (message, extra = {}) => socket.ev.emit('messages.upsert', { type: 'notify', messages: [message], ...extra });
   t.after(async () => { await adapter.disconnect(); store.close(); await fs.rm(dir, { recursive: true, force: true }); });
   return { dir, store, adapter, incoming, diagnostics, submissions, lookups, emit,
@@ -69,7 +70,7 @@ test('server acceptance upgrades to delivery and read exactly once and preserves
 });
 test('restarting the adapter reconciles durable receipt without emitting history or submitting the same ID again',async t=>{
  const f=await fixture(t),id='R5-RESTART';f.adapter._markAutomatic(id);f.adapter._ack(id,{confirmationScope:'whatsapp-read',readAt:Date.now(),targetId:`${OWNER}@s.whatsapp.net`});
- await f.adapter.disconnect({manual:false,logout:false,reasonCode:'application_closed'});const restarted=f.makeAdapter();await restarted.connect();f.socket.ev.emit('connection.update',{connection:'open'});let count=0;restarted.on('receipt',()=>count++);
+ await f.adapter.disconnect({manual:false,logout:false,reasonCode:'application_closed'});const restarted=f.makeAdapter();await restarted.connect();f.socket.ev.emit('connection.update',{connection:'open'}); await new Promise(resolve=>setImmediate(resolve));let count=0;restarted.on('receipt',()=>count++);
  restarted._ack(id,{confirmationScope:'whatsapp-read',readAt:Date.now()+10,targetId:`${OWNER}@s.whatsapp.net`});assert.equal(count,0);
  const reconciled=await restarted.reconcile(id);assert.equal(reconciled.status,'confirmed');assert.equal(reconciled.delivered,true);assert.equal(reconciled.source,'authenticated-durable-receipt');
  const sent=await restarted.sendSearchText(OWNER,'Mesma operação',{clientMessageId:id});assert.equal(sent.status,'confirmed');assert.equal(f.submissions.length,0);

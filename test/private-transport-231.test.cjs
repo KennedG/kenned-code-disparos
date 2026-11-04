@@ -1,3 +1,4 @@
+const controlledReadiness=require('./fixtures/wa-readiness.cjs');
 'use strict';
 
 // Actual adapter and SQLite, with a controlled Baileys socket only. These
@@ -38,12 +39,12 @@ async function fixture(t) {
       return socket;
     }
   };
-  const config = { store, credentialsDir: path.join(dir, 'credentials'), runtimePlatform: 'win32', loadLibrary: async () => library,
+  const config = { store, credentialsDir: path.join(dir, 'credentials'), runtimePlatform: 'win32', loadLibrary: async () => controlledReadiness(library),
     safeStorage: { isEncryptionAvailable: () => true, encryptString: text => Buffer.from(text), decryptString: bytes => bytes.toString() }, ackTimeoutMs: 25 };
   const adapter = new WhatsAppAdapter(config);
   adapter.on('incoming', value => incoming.push(value));
   adapter.on('transportDiagnostic', value => diagnostics.push(value));
-  await adapter.connect(); socket.ev.emit('connection.update', { connection: 'open' });
+  await adapter.connect(); socket.ev.emit('connection.update', { connection: 'open' }); await new Promise(resolve=>setImmediate(resolve));
   const emit = (message, extra = {}) => socket.ev.emit('messages.upsert', { type: 'notify', messages: [message], ...extra });
   t.after(async () => { await adapter.disconnect(); store.close(); await fs.rm(dir, { recursive: true, force: true }); });
   return { dir, store, adapter, incoming, diagnostics, submissions, lookups, emit,
@@ -93,7 +94,7 @@ test('unsolicited, identity-changed and expired phone recoveries remain history 
   f.emit({ ...command, key: { ...command.key, remoteJid: '5511999990004@s.whatsapp.net' } }, { requestId: 'changed-chat' });
   f.emit({ ...command, messageTimestamp: command.messageTimestamp + 1 }, { requestId: 'changed-time' });
   assert.equal(f.incoming.length, 0);
-  for (const row of f.adapter.pendingDecryption.values()) row.expiresAt = Date.now() - 1;
+  for (const row of f.adapter.pendingDecryption.values()) row.timestamp = Date.now() - 180000;
   f.emit(command, { requestId: 'expired-recovery' });
   assert.equal(f.incoming.length, 0);
   assert(f.diagnostics.some(row => row.code === 'WA_RECOVERY_NOT_LIVE'));
@@ -307,7 +308,7 @@ test('after adapter restart late ACK recovers the original search trace from its
   await f.adapter.disconnect();
   const restarted = f.makeAdapter(), diagnostics = [];
   restarted.on('transportDiagnostic', row => diagnostics.push(row));
-  await restarted.connect(); f.socket.ev.emit('connection.update', { connection: 'open' });
+  await restarted.connect(); f.socket.ev.emit('connection.update', { connection: 'open' }); await new Promise(resolve=>setImmediate(resolve));
   f.socket.ws.emit('CB:ack,class:message', { attrs: { id: messageId } });
   const accepted = diagnostics.find(row => row.code === 'WA_SERVER_ACCEPTED');
   assert.equal(accepted?.traceId, traceId);
@@ -322,9 +323,13 @@ test('after restart administrative reply receipts recover their parent trace fro
   await f.adapter.disconnect();
   const restarted = f.makeAdapter(), diagnostics = [];
   restarted.on('transportDiagnostic', row => diagnostics.push(row));
-  await restarted.connect(); f.socket.ev.emit('connection.update', { connection: 'open' });
+  await restarted.connect(); f.socket.ev.emit('connection.update', { connection: 'open' }); await new Promise(resolve=>setImmediate(resolve));
   f.socket.ws.emit('CB:ack,class:message', { attrs: { id: messageId } });
   assert.equal(diagnostics.find(row => row.code === 'WA_SERVER_ACCEPTED')?.traceId, traceId);
   assert.equal(f.submissions.length, 0);
   await restarted.disconnect();
+});
+
+test('R12 unavailable content survives restart and warning without being discarded; full group content is processed once',async t=>{
+ const f=await fixture(t),group='120363000000009999@g.us',original=message('R12-CIPHERTEXT','', {key:{remoteJid:group,participant:OWNER+'@s.whatsapp.net'}}),config={enabled:true,monitoredGroupIds:[group],activatedAt:Date.now()-600000};f.adapter.configureOpportunityCapture(config);const received=[];f.adapter.on('opportunityMessage',r=>received.push(r));f.emit({...original,message:undefined,messageStubType:2});assert.equal(f.adapter.getDecryptionState().pending,1);assert.equal(f.adapter.expirePendingDecryption(Date.now()+300000),1);assert.equal(f.adapter.expirePendingDecryption(Date.now()+600000),0);assert.equal(f.adapter.getDecryptionState().pending,1);await f.adapter.disconnect({manual:false,logout:false});const next=f.makeAdapter();t.after(()=>next.disconnect());await next.connect();f.socket.ev.emit('connection.update',{connection:'open'}); await new Promise(resolve=>setImmediate(resolve));await new Promise(r=>setImmediate(r));next.configureOpportunityCapture(config);next.on('opportunityMessage',r=>received.push(r));const full='Observações completas\n'.repeat(180)+'\nAlguém tem iPhone 15 Pro Max 256GB?';f.socket.ev.emit('messages.update',[{key:original.key,update:{message:{conversation:full}}}]);assert.equal(received.length,1);assert.equal(received[0].text,full);assert.equal(received[0].timestamp,original.messageTimestamp*1000);assert.equal(received[0].recoveredContent,true);assert.equal(next.getDecryptionState().pending,0);f.socket.ev.emit('messages.upsert',{type:'notify',messages:[{...original,message:{conversation:full}}]});assert.equal(received.length,1);assert(f.diagnostics.some(r=>r.code==='WA_DECRYPTION_UNAVAILABLE'));
 });

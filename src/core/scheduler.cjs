@@ -144,6 +144,8 @@ class Scheduler extends EventEmitter {
     this.attemptTimeoutMs = attemptTimeoutMs;
     this.detachedAttempts = new Set();
     this.manualRetries = new Map();
+    this.preparation = null;
+    this.preparationMetrics = { started: 0, ready: 0, used: 0, discarded: 0, failed: 0 };
     this.monotonicNow = monotonicNow || (() => performance.now());
     this.observeWallClock = Boolean(monotonicNow) || Math.abs(now() - Date.now()) < 5000;
     this.clockObservation = { ...computerClockStatus(now()), monotonicAt: this.monotonicNow() };
@@ -152,6 +154,7 @@ class Scheduler extends EventEmitter {
   }
 
   setAdapter(adapter) {
+    this._discardPreparation();
     if (this.adapter) {
       this.adapter.off('status', this.statusListener);
       this.adapter.off('receipt', this.receiptListener);
@@ -207,7 +210,10 @@ class Scheduler extends EventEmitter {
     this.timer.unref?.();
   }
 
-  _connected() { return !this.store.persistenceFailed && this.adapter?.status?.state === 'connected' && this.adapter.status.ready !== false; }
+  _connected() {
+    try { return !this.store.persistenceFailed && this.adapter?.status?.state === 'connected' && this.adapter.status.ready !== false && (typeof this.adapter.getConnectionReadiness !== 'function' || this.adapter.getConnectionReadiness().ready === true); }
+    catch { return false; }
+  }
 
   blockOnPersistenceFailure() { this._failClosed(); }
 
@@ -258,6 +264,8 @@ class Scheduler extends EventEmitter {
       startedAt: round?.startedAt ?? null,
       nextRoundAt: campaign.state === 'active' && Number.isFinite(campaign.nextRunAt) ? campaign.nextRunAt : null,
       nextRoundEstimateAt, estimate: nextRoundEstimateAt !== null,
+      preparing: this.preparation?.campaignId === id ? { jobId: this.preparation.jobId, phase: this.preparation.ready ? 'ready' : 'preparing', startedAt: this.preparation.startedAt } : null,
+      preparationMetrics: { ...this.preparationMetrics },
       waitingPrivate: this.getSubmissionQueueState().waitingPrivate
     };
   }
@@ -850,6 +858,67 @@ class Scheduler extends EventEmitter {
     return !this.closed && !this.persistenceFailed && !this._automationStopped() && this._connected() && (campaign?.state === 'active' || (manual && campaign?.state === 'paused')) && campaign.groupIds.includes(groupId) && !campaign.destinationHealth?.[groupId]?.suspended && group?.authorized && Boolean(group.simulation) === (this.adapter.status.mode === 'simulated') && isWithinSchedule(this.now(), this._groupConfig(campaign, groupId).schedule) && (!campaign.endAt || this.now() < campaign.endAt);
   }
 
+  _preparationSignature(campaign) {
+    return JSON.stringify([campaign?.configRevision ?? null, campaign && executionPolicyFingerprint(campaign)]);
+  }
+
+  _discardPreparation() {
+    const entry = this.preparation;
+    if (!entry) return;
+    this.preparation = null;
+    clearTimeout(entry.timer);
+    entry.parentSignal?.removeEventListener('abort', entry.cancel);
+    entry.controller.abort();
+    if (entry.token) entry.adapter.discardCampaignPreparation?.(entry.token);
+    this.preparationMetrics.discarded++;
+  }
+
+  _beginPreparation(job, signal) {
+    this._discardPreparation();
+    const config = this.store.getSetting?.('campaignPreparation', {}) || {};
+    if (config.enabled === false || typeof this.adapter?.prepareCampaignSend !== 'function' || !job.itemSnapshot?.mediaId || signal?.aborted || !this._maySend(job.campaignId, job.groupId) || !this._itemStillConfigured(job)) return;
+    const media = this.store.getMedia(job.itemSnapshot.mediaId);
+    const maxBytes = Math.min(16, Math.max(1, Number(config.maxMegabytes) || 8)) * 1048576;
+    if (!media || Number(media.size) > maxBytes) return;
+    const entry = { jobId: job.id, campaignId: job.campaignId, adapter: this.adapter, generation: this.adapter.generation, signature: this._preparationSignature(this.store.getCampaign(job.campaignId)), controller: new AbortController(), parentSignal: signal, token: null, ready: false, startedAt: this.now() };
+    entry.cancel = () => { if (this.preparation === entry) this._discardPreparation(); };
+    this.preparation = entry;
+    signal?.addEventListener('abort', entry.cancel, { once: true });
+    entry.timer = setTimeout(entry.cancel, Math.min(15, Math.max(1, Number(config.timeoutSeconds) || 5)) * 1000);
+    entry.timer.unref?.();
+    this.preparationMetrics.started++;
+    this.emit('change');
+    entry.promise = Promise.resolve().then(() => entry.adapter.prepareCampaignSend(job.groupId, job.itemSnapshot, media, { signal: entry.controller.signal, maxBytes })).then(token => {
+      if (this.preparation !== entry || entry.controller.signal.aborted || entry.adapter !== this.adapter || entry.generation !== this.adapter.generation || entry.signature !== this._preparationSignature(this.store.getCampaign(job.campaignId))) {
+        if (token) entry.adapter.discardCampaignPreparation?.(token);
+        return;
+      }
+      entry.token = token;
+      entry.ready = true;
+      this.preparationMetrics.ready++;
+      clearTimeout(entry.timer);
+      this.emit('change');
+    }).catch(() => {
+      // Preparation is advisory, never a delivery attempt. The normal send path
+      // will revalidate and report any real content failure when this job is due.
+      this.preparationMetrics.failed++;
+      if (this.preparation === entry) this._discardPreparation();
+    });
+  }
+
+  _takePreparation(job) {
+    const entry = this.preparation;
+    if (!entry || entry.jobId !== job.id || !entry.ready || entry.adapter !== this.adapter || entry.generation !== this.adapter.generation || entry.signature !== this._preparationSignature(this.store.getCampaign(job.campaignId))) {
+      this._discardPreparation();
+      return null;
+    }
+    this.preparation = null;
+    clearTimeout(entry.timer);
+    entry.parentSignal?.removeEventListener('abort', entry.cancel);
+    if (entry.token) this.preparationMetrics.used++;
+    return entry.token;
+  }
+
   async _wait(ms, signal) {
     if (signal.aborted || ms <= 0) return;
     let listener;
@@ -920,7 +989,7 @@ class Scheduler extends EventEmitter {
     this.emit('change');
   }
 
-  async _sendJob(job, signal, { ownsSubmissionTurn = false } = {}) {
+  async _sendJob(job, signal, { ownsSubmissionTurn = false, preparation = null } = {}) {
     const campaign = this.store.getCampaign(job.campaignId);
     const policy = campaign?.retryPolicy || { maxAttempts: 3, delaySeconds: 3 };
     try { assertCampaignSchemaCompatible(campaign, job.itemSnapshot); }
@@ -965,19 +1034,20 @@ class Scheduler extends EventEmitter {
         let result;
         try {
           result = await this.runBoundedAttempt(async context => {
-            const beforeSubmit = () => {
+            const validateSubmission = () => {
               context.beforeSubmit(); this.licenseGuard();
               assertCampaignSchemaCompatible(this.store.getCampaign(job.campaignId), job.itemSnapshot);
               if (signal.aborted || !maySend()) throw Object.assign(new Error('Campanha interrompida antes da submissão.'), { code: 'CAMPAIGN_SUBMISSION_BLOCKED', definitive: true, submitted: false, safeToRetry: false });
             };
+            const beforeSubmit = () => { validateSubmission(); this.lastSubmissionAt = this.now(); this.lastSubmissionGroupId = job.groupId; };
             if (typeof this.adapter.getGroupPublishingStatus === 'function') {
               const check = await this.adapter.getGroupPublishingStatus(job.groupId, { force: false, signal: context.signal, timeoutMs: context.timeoutMs });
               if (check?.available === false || check?.canSend === false) throw Object.assign(new Error('Destino sem permissão de envio.'), { ...check, groupScoped: true, definitive: true, submitted: false, safeToRetry: check.temporary === true });
-              beforeSubmit();
+              validateSubmission();
               this._recordDestinationAvailable(job, check);
             }
-            beforeSubmit();
-            return this.adapter.send(job.groupId, { ...job.itemSnapshot, clientMessageId: job.clientMessageId || job.messageId }, job.itemSnapshot.mediaId ? this.store.getMedia(job.itemSnapshot.mediaId) : null, { beforeSubmit, signal: context.signal, timeoutMs: context.timeoutMs, traceId: job.id });
+            validateSubmission();
+            return this.adapter.send(job.groupId, { ...job.itemSnapshot, clientMessageId: job.clientMessageId || job.messageId }, job.itemSnapshot.mediaId ? this.store.getMedia(job.itemSnapshot.mediaId) : null, { beforeSubmit, signal: context.signal, timeoutMs: context.timeoutMs, traceId: job.id, preparation });
           }, { timeoutMs: this._timeoutMs(live), signal, onLateResult: proof => {
             if (proof?.status === 'failed' && proof?.confirmedFailure === true) {
               const current = this.store.getJob(job.id);
@@ -1202,7 +1272,9 @@ class Scheduler extends EventEmitter {
         }
         config = this._groupConfig(this.store.getCampaign(campaign.id), job.groupId);
         const spacing = this.lastSubmissionGroupId === job.groupId ? campaign.messageSpacingSeconds ?? campaign.spacingSeconds : campaign.groupSpacingSeconds ?? campaign.spacingSeconds;
-        if (this.lastSubmissionAt !== null) await this._wait(Math.max(0, spacing * 1000 - (this.now() - this.lastSubmissionAt)), controller.signal);
+        const remaining = this.lastSubmissionAt === null ? 0 : Math.max(0, spacing * 1000 - (this.now() - this.lastSubmissionAt));
+        if (remaining > 0) this._beginPreparation(job, controller.signal);
+        if (remaining > 0) await this._wait(remaining, controller.signal);
         if (controller.signal.aborted || !this._connected() || this.store.getCampaign(campaign.id)?.state !== 'active') { roundStatus = this.store.getCampaign(campaign.id)?.executionRecovery || !this._connected() ? 'interrupted' : 'cancelled'; break; }
         config = this._groupConfig(this.store.getCampaign(campaign.id), job.groupId);
         if (!isWithinSchedule(this.now(), config.schedule)) { roundStatus = 'interrupted'; break; }
@@ -1212,7 +1284,10 @@ class Scheduler extends EventEmitter {
         const live = this.store.getCampaign(campaign.id);
         if (live.endAt && this.now() >= live.endAt) { roundStatus = 'limited'; break; }
         if (live.dailySendLimit && this._counts(campaign.id, this.now()).sends >= live.dailySendLimit) { roundStatus = 'interrupted'; break; }
-        const result = await this._sendJob(job, controller.signal);
+        const preparation = this._takePreparation(job), preparationAdapter = this.adapter;
+        let result;
+        try { result = await this._sendJob(job, controller.signal, { preparation }); }
+        finally { if (preparation) preparationAdapter.discardCampaignPreparation?.(preparation); }
         if (result === 'cancelled') this._persist('updateJob', job.id, { status: 'cancelled', resultAt: this.now(), error: 'Envio cancelado antes da submissão.' });
       }
     } catch (error) {
@@ -1221,6 +1296,7 @@ class Scheduler extends EventEmitter {
       for (const job of this.store.listJobs({ roundId: round.id, status: 'sending', limit: 1000000 })) this._persist('updateJob', job.id, { status: 'uncertain', resultAt: this.now(), error: 'Execução interrompida; revisão manual obrigatória.' });
       await this.pause(campaign.id, 'A rodada foi interrompida.');
     } finally {
+      this._discardPreparation();
       const liveBeforeFinish = this.store.getCampaign(campaign.id);
       const remaining = this.store.listJobs({ roundId: round.id, status: 'queued', limit: 1000000 }).filter(job => {
         if (!liveBeforeFinish) return true;
@@ -1242,7 +1318,7 @@ class Scheduler extends EventEmitter {
       if (live?.state === 'active') {
         const next = this._nextEligibleAt(live, this.now(), { afterRound: true, includePending: preserve });
         const finished = (live.maxRounds && (live.roundIndex || 0) >= live.maxRounds) || (live.endAt && this.now() >= live.endAt) || !live.groupIds.some(id => Number.isFinite(nextScheduledAt(this.now(), this._groupConfig(live, id).schedule)));
-        this._persist('saveCampaign', { ...live, state: Number.isFinite(next) ? 'active' : finished ? 'stopped' : 'paused', nextRunAt: Number.isFinite(next) ? next : null, executionPendingRoundId: preserve ? round.id : null, ...(Number.isFinite(next) || finished ? {} : { pauseReason: 'Nenhum item ou destino está elegível. Revise os envios incertos e os grupos suspensos.', pausedAt: this.now() }) });
+        this._persist('saveCampaign', { ...live, state: Number.isFinite(next) ? 'active' : finished ? 'stopped' : 'paused', nextRunAt: Number.isFinite(next) ? next : null,...(!Number.isFinite(next)&&finished?{completedAt:this.now()}:{}), executionPendingRoundId: preserve ? round.id : null, ...(Number.isFinite(next) || finished ? {} : { pauseReason: 'Nenhum item ou destino está elegível. Revise os envios incertos e os grupos suspensos.', pausedAt: this.now() }) });
       } else if (live && !preserve && live.executionPendingRoundId === round.id) {
         this._persist('saveCampaign', { ...live, executionPendingRoundId: null });
       }

@@ -1,3 +1,4 @@
+const controlledReadiness=require('./fixtures/wa-readiness.cjs');
 'use strict';
 
 const test = require('node:test');
@@ -32,9 +33,9 @@ async function fixture(t) {
       return socket;
     }
   };
-  const adapter = new WhatsAppAdapter({ credentialsDir: dir, store: { getGroup: id => id === '12001@g.us' ? { id, simulation: false } : null }, safeStorage: { isEncryptionAvailable: () => true, encryptString: value => Buffer.from(value), decryptString: value => Buffer.from(value).toString() }, loadLibrary: async () => library, runtimePlatform: 'win32', ackTimeoutMs: 15 });
+  const adapter = new WhatsAppAdapter({ credentialsDir: dir, store: { getGroup: id => id === '12001@g.us' ? { id, simulation: false } : null }, safeStorage: { isEncryptionAvailable: () => true, encryptString: value => Buffer.from(value), decryptString: value => Buffer.from(value).toString() }, loadLibrary: async () => controlledReadiness(library), runtimePlatform: 'win32', ackTimeoutMs: 15 });
   await adapter.connect();
-  socket.ev.emit('connection.update', { connection: 'open' });
+  socket.ev.emit('connection.update', { connection: 'open' }); await new Promise(resolve=>setImmediate(resolve));
   t.after(async () => { await adapter.disconnect(); await fs.rm(dir, { recursive: true, force: true }); });
   return { adapter, socket, sends, options };
 }
@@ -466,7 +467,8 @@ test('SQLite com filas pendentes permite primeira submissão e reserva de transp
   const reopenedAdapter = new WhatsAppAdapter({ store });
   reopenedAdapter.socket = socket;
   reopenedAdapter.library = adapter.library;
-  reopenedAdapter.status = { state: 'connected', mode: 'whatsapp' };
+  reopenedAdapter.status = { state: 'connected', mode: 'whatsapp',serverAuthenticated:true };
+  reopenedAdapter.initialSyncVerified=true; // Controlled authenticated/session-ready fixture, no real server.
   for (const id of ['ALERT-FIRST', 'SEARCH-FIRST']) {
     const proof = await reopenedAdapter.sendPrivate('5511999999999', 'Nunca repetir', { clientMessageId: id });
     assert.equal(proof.status, 'confirmed', 'a confirmação autêntica do servidor persiste após reabrir');

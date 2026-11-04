@@ -17,10 +17,10 @@
       <div class="sidebar-brand-row"><a class="brand" href="#" aria-label="Kenned Code Disparos, painel"><img class="kc-brand-mark" src="../../assets/brand-mark-light.svg" alt=""><span>Kenned Code<span class="brand-second">Disparos</span></span></a><button id="sidebar-collapse" class="icon-button" data-action="toggle-sidebar" title="Recolher menu lateral" aria-label="Recolher menu lateral" aria-expanded="true"><span aria-hidden="true">‹</span></button></div>
       <span class="sidebar-label">ÁREA DE TRABALHO</span>
       <nav id="navigation" aria-label="Navegação principal"></nav>
-      <div class="sidebar-bottom"><button id="license-indicator" class="license-indicator" data-action="license-open" hidden></button><button class="nav-item support-button" data-action="open-support" title="Falar com o desenvolvedor no WhatsApp: +55 62 99403-3173" aria-label="Falar com o desenvolvedor no WhatsApp"><span class="nav-icon" aria-hidden="true">☏</span><span class="nav-text">Falar com o desenvolvedor</span></button><div class="local-badge"><span class="status-dot"></span> Dados salvos neste computador</div><div class="sidebar-version">Kenned Code Disparos <span id="version">2.3.2</span></div></div>
+      <div class="sidebar-bottom"><button id="license-indicator" class="license-indicator" data-action="license-open" hidden></button><button class="nav-item support-button" data-action="open-support" title="Falar com o desenvolvedor no WhatsApp: +55 62 99403-3173" aria-label="Falar com o desenvolvedor no WhatsApp"><span class="nav-icon" aria-hidden="true">☏</span><span class="nav-text">Falar com o desenvolvedor</span></button><div class="local-badge"><span class="status-dot"></span> Dados salvos neste computador</div><span id="version" hidden aria-hidden="true"></span></div>
     </aside>
     <div class="workspace">
-      <header class="topbar"><div><div class="kc-header-brand"><img class="kc-brand-mark kc-brand-light-theme" src="../../assets/brand-mark.svg" alt=""><img class="kc-brand-mark kc-brand-dark-theme" src="../../assets/brand-mark-light.svg" alt=""><span class="kc-header-name">Kenned Code <span>Disparos</span></span></div><div id="connection-pill" class="connection-pill">Carregando conexão…</div></div><div class="topbar-actions"><div id="user-bar" class="user-bar"></div><button id="theme-toggle" class="icon-button" data-action="toggle-theme" title="Alternar tema" aria-label="Alternar tema"></button><button class="stop-button" data-action="stop-all"><span class="stop-square"></span> PARAR TODOS OS ENVIOS</button></div></header>
+      <header class="topbar"><div><div class="kc-header-brand"><img class="kc-brand-mark kc-brand-light-theme" src="../../assets/brand-mark.svg" alt=""><img class="kc-brand-mark kc-brand-dark-theme" src="../../assets/brand-mark-light.svg" alt=""><span class="kc-header-name">Kenned Code <span>Disparos</span></span></div><div id="connection-pill" class="connection-pill">Carregando conexão…</div></div><div class="topbar-actions"><div id="user-bar" class="user-bar"></div><button id="action-help-toggle" class="icon-button" type="button" title="Ativa a ajuda dos botões sem executar suas ações. Toque em um controle para ler sua descrição." aria-label="Ajuda dos botões" aria-pressed="false">?</button><button id="theme-toggle" class="icon-button" data-action="toggle-theme" title="Alternar tema" aria-label="Alternar tema"></button><button class="stop-button" data-action="stop-all"><span class="stop-square"></span> PARAR TODOS OS ENVIOS</button></div></header>
       <div id="connection-banner" class="connection-banner" hidden></div>
       <div id="simulation-banner" class="simulation-banner" hidden>SIMULAÇÃO — DADOS FICTÍCIOS <span>Nenhuma mensagem é enviada ao WhatsApp neste modo.</span></div>
       <div id="automation-banner" class="connection-banner" hidden></div>
@@ -32,6 +32,7 @@
   <div id="modal-root"></div>
   <div id="toast-region" class="toast-region" role="status" aria-live="polite"></div>
   <script src="operations.js"></script>
+  <script src="daily-reports.js"></script>
   <script src="searches.js"></script>
   <script src="library.js"></script>
   <script src="reminders.js"></script>
@@ -42,6 +43,7 @@
   <script src="navigation.js"></script>
   <script src="vitrine.js"></script>
   <script src="recovery-presenter.js"></script>
+  <script src="action-help.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

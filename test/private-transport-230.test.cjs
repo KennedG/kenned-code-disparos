@@ -1,3 +1,4 @@
+const controlledReadiness=require('./fixtures/wa-readiness.cjs');
 'use strict';
 
 // Full production pipelines with native SQLite and the actual WhatsAppAdapter (version 2.3 regressions).
@@ -55,8 +56,8 @@ async function fixture(t) {
     }
   };
   const safeStorage = { isEncryptionAvailable: () => true, encryptString: text => Buffer.from(text), decryptString: data => Buffer.from(data).toString() };
-  const makeAdapter = () => new WhatsAppAdapter({ store, credentialsDir: path.join(dir, 'credentials'), safeStorage, loadLibrary: async () => library, runtimePlatform: 'win32', ackTimeoutMs: 250 });
-  let adapter = makeAdapter(); await adapter.connect(); socket.ev.emit('connection.update', { connection: 'open' });
+  const makeAdapter = () => new WhatsAppAdapter({ store, credentialsDir: path.join(dir, 'credentials'), safeStorage, loadLibrary: async () => controlledReadiness(library), runtimePlatform: 'win32', ackTimeoutMs: 250 });
+  let adapter = makeAdapter(); await adapter.connect(); socket.ev.emit('connection.update', { connection: 'open' }); await new Promise(resolve=>setImmediate(resolve));
   const now = () => Date.now() + clockOffset;
   const sleep = async ms => { clockOffset += Math.max(0, ms); };
   const scheduler = new Scheduler({ store, adapter, now, sleep });
@@ -69,8 +70,8 @@ async function fixture(t) {
     return id;
   };
   const idle = async () => { await searches.waitForIdle(); await alerts.waitForIdle(); await searches.waitForIdle(); };
-  const reconnect = async () => { await adapter.connect(); socket.ev.emit('connection.update', { connection: 'open' }); await idle(); };
-  const restartAdapter = async () => { await searches.suspendCapture('audit restart'); await adapter.disconnect(); await alerts.waitForIdle(); adapter = makeAdapter(); scheduler.setAdapter(adapter); searches.setAdapter(adapter); alerts.setAdapter(adapter); await adapter.connect(); socket.ev.emit('connection.update', { connection: 'open' }); searches.resumeCapture(); await idle(); };
+  const reconnect = async () => { await adapter.connect(); socket.ev.emit('connection.update', { connection: 'open' }); await new Promise(resolve=>setImmediate(resolve)); await idle(); };
+  const restartAdapter = async () => { await searches.suspendCapture('audit restart'); await adapter.disconnect(); await alerts.waitForIdle(); adapter = makeAdapter(); scheduler.setAdapter(adapter); searches.setAdapter(adapter); alerts.setAdapter(adapter); await adapter.connect(); socket.ev.emit('connection.update', { connection: 'open' }); await new Promise(resolve=>setImmediate(resolve)); searches.resumeCapture(); await idle(); };
   t.after(async () => { await searches.shutdown(); await alerts.shutdown(); await scheduler.shutdown(); await adapter.disconnect(); store.close(); fs.rmSync(dir, { recursive: true, force: true }); });
   return { store, auth, owner, searches, alerts, scheduler, sends, lookups, local, emitMessage, idle, reconnect, restartAdapter,
     get adapter() { return adapter; }, get socket() { return socket; }, get maximumConcurrent() { return maximumConcurrent; },

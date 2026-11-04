@@ -54,6 +54,17 @@ async function createStore(dir,options={}) {
   fs.mkdirSync(dir,{recursive:true});
   const filename=path.join(dir,'mega.sqlite'),existed=fs.existsSync(filename);
   const db=new DatabaseSync(filename,{timeout:5000});
+  // Back up the original database before any additive module schema is attached.
+  let releaseRecovery=null;
+  if(existed&&options.releaseBackup){
+    const marker='releaseRecovery:'+String(options.releaseBackup).replace(/[^a-zA-Z0-9.-]/g,'');let known=false;
+    try{const row=db.prepare('SELECT data FROM settings WHERE id=?').get(marker);known=Boolean(row&&JSON.parse(row.data).value);}catch{}
+    if(!known){const target=path.join(dir,'backups',`antes-revisao-${Date.now()}-${randomUUID()}.sqlite`);fs.mkdirSync(path.dirname(target),{recursive:true,mode:0o700});
+      try{db.prepare('VACUUM INTO ?').run(target);fs.chmodSync(target,0o600);const copy=new DatabaseSync(target,{readOnly:true});try{if(copy.prepare('PRAGMA quick_check').get().quick_check!=='ok')throw Error('Cópia inválida.');}finally{copy.close();}releaseRecovery={marker,path:target,at:Date.now()};}
+      catch(error){db.close();throw Object.assign(new Error('Não foi possível preparar a cópia de recuperação. Confira espaço e permissões do disco; os envios não foram iniciados.'),{code:'RELEASE_BACKUP_FAILED'});}
+    }
+  }
+
   let closed=false,persistenceFailed=false,transactionDepth=0,writesSinceRetention=0,modeIsolationReady=false,upgradeBackup=null,databaseSchemaVersion=SCHEMA_VERSION,schemaCompatibility=null,compatibilityReviewRequired=false,operationRevision=0;
   const operationCache=new Map();
   const statements=new Map();
@@ -435,11 +446,35 @@ async function createStore(dir,options={}) {
   // This one-time migration marker preserves deliberately cleared histories.
   if(!getSetting('historyProjectionInitialized',false))transaction(()=>{for(const row of prepared('SELECT data FROM jobs ORDER BY rowid DESC LIMIT 10000').all()){const j=JSON.parse(row.data);projection('sends',j.id,j);}for(const row of prepared('SELECT data FROM rounds ORDER BY rowid DESC LIMIT 10000').all()){const r=JSON.parse(row.data);projection('campaigns',`round:${r.id}`,{...r,kind:'round'});}putRaw('settings',{id:'historyProjectionInitialized',value:true});retentionRaw();});
   attachSearchStore(store,{db,prepared,transaction});
+
   attachSourceStore(store,{db,prepared,transaction});
   attachOpportunityStore(store,{db,prepared,transaction});
   db.exec(`CREATE INDEX IF NOT EXISTS jobs_mode_campaign_group_status ON jobs(storageMode,campaignId,groupId,status);
     CREATE INDEX IF NOT EXISTS jobs_mode_campaign_attempt_time ON jobs(storageMode,campaignId,COALESCE(json_extract(data,'$.firstAttemptAt'),createdAt)) WHERE attempts>0;
     CREATE INDEX IF NOT EXISTS rounds_mode_campaign_started_time ON rounds(storageMode,campaignId,startedAt); CREATE INDEX IF NOT EXISTS jobs_mode_client_message ON jobs(storageMode,json_extract(data,'$.clientMessageId'));`);
+  store.getDailyOperationalMetrics=({from,to})=>{
+    if(!Number.isFinite(from)||!Number.isFinite(to)||to<=from)throw Error('Período de relatório inválido.');
+    const m=storageMode(),between=(value)=>`${value}>=? AND ${value}<?`;
+    const eventAt="COALESCE(json_extract(data,'$.acceptedAt'),resultAt,firstAttemptAt,createdAt)";
+    const jobs=prepared(`SELECT
+      SUM(CASE WHEN status IN('confirmed','accepted','delivered') AND json_extract(data,'$.proofAccepted')=1 THEN 1 ELSE 0 END) accepted,
+      SUM(CASE WHEN status='delivered' AND json_extract(data,'$.deliveredAt') IS NOT NULL THEN 1 ELSE 0 END) delivered,
+      SUM(CASE WHEN status='failed' THEN 1 ELSE 0 END) failed,
+      SUM(CASE WHEN status='uncertain' THEN 1 ELSE 0 END) uncertain,
+      SUM(CASE WHEN status IN('confirmed','accepted','delivered','failed','uncertain','cancelled') THEN 1 ELSE 0 END) processed
+      FROM jobs WHERE storageMode=? AND ${between(eventAt)}`).get(m,from,to);
+    const pending=Number(prepared("SELECT COUNT(*)n FROM jobs WHERE storageMode=? AND createdAt>=? AND createdAt<? AND status IN('queued','sending')").get(m,from,to).n);
+    const executed=Number(prepared('SELECT COUNT(DISTINCT campaignId)n FROM rounds WHERE storageMode=? AND startedAt>=? AND startedAt<?').get(m,from,to).n);
+    const completed=Number(prepared("SELECT COUNT(*)n FROM campaigns WHERE storageMode=? AND json_extract(data,'$.state') IN('completed','ended','stopped') AND COALESCE(json_extract(data,'$.completedAt'),json_extract(data,'$.endedAt'))>=? AND COALESCE(json_extract(data,'$.completedAt'),json_extract(data,'$.endedAt'))<?").get(m,from,to).n);
+    const identified=Number(prepared('SELECT COUNT(*)n FROM op_requests WHERE storageMode=? AND originalAt>=? AND originalAt<?').get(m,from,to).n);
+    const responseIds=prepared("SELECT DISTINCT opportunityId FROM op_tasks WHERE storageMode=? AND status IN('accepted','delivered') AND COALESCE(json_extract(data,'$.acceptedAt'),json_extract(data,'$.resultAt'),createdAt)>=? AND COALESCE(json_extract(data,'$.acceptedAt'),json_extract(data,'$.resultAt'),createdAt)<? UNION SELECT DISTINCT opportunityId FROM op_notifications WHERE storageMode=? AND kind LIKE 'wf:job:%' AND json_extract(data,'$.type')='campaign-ad' AND json_extract(data,'$.status') IN('accepted','delivered') AND COALESCE(json_extract(data,'$.resultAt'),at)>=? AND COALESCE(json_extract(data,'$.resultAt'),at)<?").all(m,from,to,m,from,to).map(row=>row.opportunityId);
+    const privateFailed=Number(prepared("SELECT COUNT(*) n FROM op_tasks WHERE storageMode=? AND status='failed' AND COALESCE(json_extract(data,'$.resultAt'),createdAt)>=? AND COALESCE(json_extract(data,'$.resultAt'),createdAt)<?").get(m,from,to).n);
+    const opPending=Number(prepared("SELECT COUNT(*)n FROM op_requests WHERE storageMode=? AND originalAt>=? AND originalAt<? AND status NOT IN('closed','completed','ignored','cancelled','expired','answered_outside','responded')").get(m,from,to).n);
+    const errors=Number(prepared("SELECT COUNT(*)n FROM diagnostics WHERE storageMode=? AND createdAt>=? AND createdAt<? AND (json_extract(data,'$.level') IN('warning','error') OR json_extract(data,'$.code') LIKE '%FAILED%')").get(m,from,to).n);
+    return {campaigns:{executed,completed,processed:Number(jobs.processed||0),accepted:Number(jobs.accepted||0),delivered:Number(jobs.delivered||0),failed:Number(jobs.failed||0),uncertain:Number(jobs.uncertain||0),pending},opportunities:{identified,new:identified,pending:opPending,monitored:null,analyzed:null,responded:responseIds.length,responseIds,privateFailed},system:{errors},scope:{from,to,mode:m,retainedOnly:true,acceptedEvidenceOnly:true}};
+  };
+  if(releaseRecovery){store.setSetting(releaseRecovery.marker,releaseRecovery);store.releaseRecoverySnapshot=releaseRecovery;}
+
   if(compatibilityReviewRequired)transaction(()=>{
     const at=Date.now(),reason='Banco de uma versão anterior aberto com compatibilidade verificada. Revise as campanhas antes de retomar os envios.';
     for(const mode of ['whatsapp','simulated']){

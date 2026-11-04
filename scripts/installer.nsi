@@ -11,20 +11,27 @@ ${UnStrStr}
 ${UnStrTrimNewLines}
 
 Name "${PRODUCT_NAME}"
+Caption "${PRODUCT_NAME}"
+UninstallCaption "Desinstalar ${PRODUCT_NAME}"
+BrandingText "Kenned Code"
 RequestExecutionLevel user
 InstallDir "$LOCALAPPDATA\Programs\Kenned Code Disparos"
 ; Keep the stable registration key so previous installations update in place.
 InstallDirRegKey HKCU "Software\Mega Disparos" "InstallDir"
-ShowInstDetails show
-ShowUninstDetails show
+ShowInstDetails nevershow
+ShowUninstDetails nevershow
 SetCompressor lzma
 Var LegacyExecutableOwned
 
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_RUN "$INSTDIR\Kenned Code Disparos.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "Abrir Kenned Code Disparos"
-!define MUI_WELCOMEPAGE_TITLE "Bem-vindo ao Kenned Code Disparos"
-!define MUI_WELCOMEPAGE_TEXT "Este assistente instala o Kenned Code Disparos neste computador.$\r$\n$\r$\nFeche uma instalação anterior antes de continuar. Os seus dados locais serão preservados.$\r$\n$\r$\nO teste gratuito de 72 horas começa no primeiro acesso conectado à internet. Após o teste, ative uma licença mensal ou anual. Os dados serão preservados ao vencer.$\r$\n$\r$\nO modo de simulação não envia mensagens reais."
+!define MUI_ICON "${PROJECT_DIR}/assets/icon.ico"
+!define MUI_UNICON "${PROJECT_DIR}/assets/icon.ico"
+!define MUI_WELCOMEPAGE_TITLE "Sua rotina mais organizada"
+!define MUI_WELCOMEPAGE_TEXT "Instale o Kenned Code Disparos para organizar campanhas, buscas e oportunidades.$\r$\n$\r$\nAntes de continuar, encerre o aplicativo, inclusive pela bandeja. Nas atualizações, seus dados e configurações locais serão preservados.$\r$\n$\r$\nA conexão e os envios dependem de internet e de uma sessão válida do WhatsApp."
+!define MUI_FINISHPAGE_TITLE "Tudo pronto para começar"
+!define MUI_FINISHPAGE_TEXT "O Kenned Code Disparos foi instalado.$\r$\n$\r$\nAbra o aplicativo e confira sua conexão e suas configurações antes de iniciar envios."
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "${PROJECT_DIR}/LICENSE"
 !insertmacro MUI_PAGE_COMPONENTS
@@ -219,3 +226,9 @@ Section "Uninstall"
   Delete "$INSTDIR\Desinstalar.exe"
   RMDir "$INSTDIR"
 SectionEnd
+
+; Descrições do seletor de componentes, sem identificadores técnicos visíveis.
+!insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
+  !insertmacro MUI_DESCRIPTION_TEXT ${MainSection} "Instala o aplicativo e preserva seus dados locais durante a atualização."
+  !insertmacro MUI_DESCRIPTION_TEXT ${DesktopSection} "Cria um atalho para abrir o aplicativo pela área de trabalho."
+!insertmacro MUI_FUNCTION_DESCRIPTION_END

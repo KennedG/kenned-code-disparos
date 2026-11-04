@@ -85,7 +85,7 @@ test('global STOP cancels campaign destinations and notices, blocks capture and 
  // Explicit resume restores capture for new requests only. Cancelled jobs,
  // including administrator notices, stay cancelled instead of being revived.
  f.clock.now+=1000;f.event('STOP-C',{senderNumber:'5562999990003',senderId:'5562999990003@s.whatsapp.net',senderIds:['5562999990003@s.whatsapp.net']});
- assert.equal(f.store.listOpportunities().total,2);const fresh=f.store.listOpportunities().items.find(item=>item.id!==op.id);assert.ok(f.store.getOpportunityWorkflow(fresh.id));
+ await f.service.call('opportunityState');assert.equal(f.store.listOpportunities().total,2);const fresh=f.store.listOpportunities().items.find(item=>item.id!==op.id);assert.ok(f.store.getOpportunityWorkflow(fresh.id));
  assert.ok(reserved.every(job=>f.store.getOpportunityWorkflowJob(job.id).status==='cancelled'));assert.equal(f.adapter.sent.length,0);
 });
 test('confirmed expired licence preserves records but blocks opportunity reading, configuration and response',async t=>{

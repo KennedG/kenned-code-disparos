@@ -70,7 +70,7 @@ test('first destination failure identifies campaign, real group, item and permis
   const f = await fixture(t); const occurrence = f.service.destinationFailure(f.event); await f.service.flush();
   assert.equal(f.calls.length, 1); assert.equal(f.calls[0].number, '5562999990201');
   assert.match(f.calls[0].text, /Lista da loja — 08\/10\/2026/); assert.match(f.calls[0].text, /Grupo real autorizado/);
-  assert.match(f.calls[0].text, /123@g\.us/); assert.match(f.calls[0].text, /iPhone 16 128GB/);
+  assert.doesNotMatch(f.calls[0].text, /123@g\.us/); assert.match(f.calls[0].text, /iPhone 16 128GB/);
   assert.match(f.calls[0].text, /não é administradora/); assert.match(f.calls[0].text, /demais grupos elegíveis continuarão/);
   assert.doesNotMatch(f.calls[0].text, /Campanha interrompida por erro/);
   const alert = f.store.getEntity('alerts', occurrence.alerts[0].id);

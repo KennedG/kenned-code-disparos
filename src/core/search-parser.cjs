@@ -101,8 +101,11 @@ function details(raw,aliases){
   return {n,storages,ramValues,ramGB:ramValues.length===1?ramValues[0]:null,category,colors,conditions,storageGB:storages.length===1?storages[0]:null,colorKey:colors.length===1?colors[0]:null,color:colors.length===1?COLOR_LABELS[colors[0]]??title(colors[0]):null,condition:conditions.length===1?conditions[0]:null,batteryPercent:battery&&Number(battery[1])<=100?Number(battery[1]):null,warranty};
 }
 
-function parseQuery(text,{aliases}={}){
-  if(typeof text!=='string'||text.length>2048) throw new RangeError('Busca muito longa. Use até 2.048 caracteres.');
+function parseQuery(text,{aliases,maxLength=2048}={}){
+  // Interactive queries stay limited to 2 KiB. The internal deterministic
+  // opportunity parser may inspect a complete received message, still bounded.
+  const maximum=Math.min(262144,Math.max(2048,Number(maxLength)||2048));
+  if(typeof text!=='string'||text.length>maximum) throw new RangeError(`Busca muito longa. Use até ${maximum.toLocaleString('pt-BR')} caracteres.`);
   const d=details(text,aliases),models=extractModels(d.n,{inferIPhone:true}),model=models.length===1?models[0]:null;
   let rest=d.n;
   if(model) rest=rest.slice(0,model.start)+' '+rest.slice(model.end);

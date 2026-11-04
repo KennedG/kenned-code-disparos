@@ -1,3 +1,4 @@
+const controlledReadiness=require('./fixtures/wa-readiness.cjs');
 'use strict';
 const {createLicenseFixture}=require('./fixtures/license.cjs');
 
@@ -67,7 +68,7 @@ async function fixture(t) {
   WhatsAppAdapter.prototype.connect = function (options) {
     if (!adapters.includes(this)) adapters.push(this);
     this.runtimePlatform = 'win32';
-    this.loadLibrary = async () => library;
+    this.loadLibrary = async () => controlledReadiness(library);
     this.ackTimeoutMs = 25;
     return originalConnect.call(this, options);
   };
@@ -82,7 +83,7 @@ async function fixture(t) {
     return service;
   };
   const close = async () => { if (service) { await service.shutdown(); service = null; } };
-  const connect = async () => { await service.call('connect'); socket.ev.emit('connection.update', { connection: 'open' }); await nextTurn(); };
+  const connect = async () => { await service.call('connect'); socket.ev.emit('connection.update', { connection: 'open' }); await new Promise(resolve=>setImmediate(resolve)); await nextTurn(); };
   const emit = (text, { id = randomUUID(), lid = false, group = false, phone = PERSONAL, fromMe = false } = {}) => {
     const current = socket;
     current.ev.emit('messages.upsert', { type: 'notify', messages: [{ key: { id, fromMe, remoteJid: group ? GROUP : lid ? LID : `${phone}@s.whatsapp.net`, ...(group ? { participant: `${phone}:3@s.whatsapp.net` } : {}) }, message: { conversation: text }, messageTimestamp: Math.floor(Date.now() / 1000), pushName: 'Nome não autoriza' }] });

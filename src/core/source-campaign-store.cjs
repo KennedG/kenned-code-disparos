@@ -35,6 +35,7 @@ function attachSourceStore(store, { db, prepared, transaction }) {
     if (input.storageMode && input.storageMode !== storageMode) throw new Error('A publicação pertence a outro modo de integração.');
     const groupId = key(input.groupId), messageId = key(input.messageId);
     const old = byMessage(groupId, messageId);
+    if(old?.purged===true)return insertOnly?{inserted:false,publication:old}:old;
     if (insertOnly && old) return { inserted: false, publication: old };
     const value = { ...old, ...input, storageMode, simulation: storageMode === 'simulated', groupId, messageId,
       id: old?.id || input.id || createHash('sha256').update(`${storageMode}\0${groupId}\0${messageId}`).digest('hex'),
@@ -50,7 +51,7 @@ function attachSourceStore(store, { db, prepared, transaction }) {
     return insertOnly ? { inserted: true, publication: saved } : saved;
   }
   function list(filters = {}) {
-    const where = ['storageMode=?'], args = [mode()];
+    const where = ['storageMode=?',"COALESCE(json_extract(data,'$.purged'),0)<>1"], args = [mode()];
     for (const column of ['campaignId', 'groupId', 'dateKey', 'status']) if (filters[column] !== undefined && filters[column] !== null) {
       const values = Array.isArray(filters[column]) ? filters[column] : [filters[column]];
       if (values.length > 1000) throw new Error('Filtro de publicações muito grande.');
@@ -67,7 +68,7 @@ function attachSourceStore(store, { db, prepared, transaction }) {
   const portableFields = ['id','groupId','messageId','originalAt','capturedAt','revisionAt','campaignId','itemId','mediaId','mediaType','type','status','dateKey',
     'caption','text','originalCaption','originalText','senderId','senderPhone','fromMe','albumParent','manualGroupId','mediaFingerprint',
     'reason','code','error','attempts','lastAttemptAt','failedAt','readyAt','lastEditedAt','removedAt','removedBy','removalOrigin','reviewedAt','reviewedBy','groupedBy','groupedAt',
-    'traceId','historical','ownerId','storageMode','simulation','captureGeneration'];
+    'traceId','historical','ownerId','storageMode','simulation','captureGeneration','purged','purgedCampaignId'];
   const portableRecord = record => Object.fromEntries(portableFields.filter(field => record[field] !== undefined).map(field => [field, record[field]]));
   function exportSourceData() {
     return { version: 1, storageMode: mode(), config: store.getSourceConfig(),
@@ -187,6 +188,8 @@ function attachSourceStore(store, { db, prepared, transaction }) {
     prepared('UPDATE source_days SET campaignId=?,data=? WHERE storageMode=? AND groupId=? AND dateKey=?').run(key(day.campaignId), JSON.stringify(day), mode(), key(day.groupId), key(day.dateKey)); return day;
   }); }
   Object.assign(store, {
+    getSourceCampaignPurgePreview(campaignId){key(campaignId);return{campaignId,publications:Number(prepared('SELECT COUNT(*) n FROM source_publications WHERE storageMode=? AND campaignId=?').get(mode(),campaignId).n)};},
+    purgeSourceCampaignCaptures(campaignId,{at=Date.now()}={}){key(campaignId);integer(at);return transaction(()=>{let purged=0;for(;;){const rows=prepared('SELECT data FROM source_publications WHERE storageMode=? AND campaignId=? LIMIT 200').all(mode(),campaignId);if(!rows.length)break;for(const row of rows){const old=decode(row),proof={id:old.id,groupId:old.groupId,messageId:old.messageId,originalAt:old.originalAt,capturedAt:old.capturedAt,revisionAt:Math.max(old.revisionAt,at),dateKey:old.dateKey,status:'removed',storageMode:mode(),simulation:mode()==='simulated',purged:true,purgedCampaignId:campaignId,purgedAt:at};prepared("UPDATE source_publications SET campaignId=NULL,status='removed',revisionAt=?,data=? WHERE storageMode=? AND groupId=? AND messageId=?").run(proof.revisionAt,JSON.stringify(proof),mode(),old.groupId,old.messageId);purged++;}}return{campaignId,purged,retainedReplayProof:true};});},
     exportSourceData, importSourceData, pauseSourceGroup, pauseSourceForCampaign, getSourceGroupsLinkedToCampaign, relinkSourceDay,
     getSourceLink(groupId) { return decode(prepared('SELECT data FROM source_group_links WHERE storageMode=? AND groupId=?').get(mode(), key(groupId))); },
     setSourceLink: value => transaction(() => saveLink(value)),
@@ -208,7 +211,7 @@ function attachSourceStore(store, { db, prepared, transaction }) {
       return { inserted: true, day };
     }); },
     listSourceDays({ limit = 50, offset = 0 } = {}) { return prepared('SELECT data FROM source_days WHERE storageMode=? ORDER BY createdAt DESC LIMIT ? OFFSET ?').all(mode(), Math.min(200, Math.max(1, Number(limit) || 50)), Math.max(0, Number(offset) || 0)).map(decode); },
-    getSourceMetrics({ campaignId } = {}) { const counts = { ready: 0, pending: 0, downloading: 0, failed: 0, review: 0, removed: 0 }, where = campaignId ? 'storageMode=? AND campaignId=?' : 'storageMode=?', args = campaignId ? [mode(), key(campaignId)] : [mode()];
+    getSourceMetrics({ campaignId } = {}) { const counts = { ready: 0, pending: 0, downloading: 0, failed: 0, review: 0, removed: 0 }, where = campaignId ? "storageMode=? AND campaignId=? AND COALESCE(json_extract(data,'$.purged'),0)<>1" : "storageMode=? AND COALESCE(json_extract(data,'$.purged'),0)<>1", args = campaignId ? [mode(), key(campaignId)] : [mode()];
       for (const row of prepared(`SELECT status,COUNT(*) n FROM source_publications WHERE ${where} GROUP BY status`).all(...args)) counts[row.status] = Number(row.n);
       const times = prepared(`SELECT MAX(capturedAt) lastCaptureAt FROM source_publications WHERE ${where}`).get(...args);
       return { ...counts, pending: counts.pending + counts.downloading, total: Object.values(counts).reduce((sum, n) => sum + n, 0), lastCaptureAt: times.lastCaptureAt || null };

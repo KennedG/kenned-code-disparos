@@ -1,3 +1,4 @@
+const controlledReadiness=require('./fixtures/wa-readiness.cjs');
 'use strict';
 
 // This file exercises the real Baileys adapter with a controlled socket.
@@ -36,11 +37,11 @@ async function fixture(t) {
     dir, registerOutboundMessageId(id, context) { if (outbound.has(id)) return { changes: 0 }; outbound.set(id, context); return { changes: 1 }; },
     isOutboundMessageId: id => outbound.has(id)
   };
-  const adapter = new WhatsAppAdapter({ store, credentialsDir: dir, loadLibrary: async () => library, runtimePlatform: 'win32',
+  const adapter = new WhatsAppAdapter({ store, credentialsDir: dir, loadLibrary: async () => controlledReadiness(library), runtimePlatform: 'win32',
     safeStorage: { isEncryptionAvailable: () => true, encryptString: value => Buffer.from(value), decryptString: bytes => bytes.toString() },
     controlTimeoutMs: 100, submissionTimeoutMs: 100 });
   adapter.on('opportunityMessage', value => events.push(value)); adapter.on('incoming', value => incoming.push(value));
-  await adapter.connect(); socket.ev.emit('connection.update', { connection: 'open' });
+  await adapter.connect(); socket.ev.emit('connection.update', { connection: 'open' }); await new Promise(resolve=>setImmediate(resolve));
   t.after(async () => { await adapter.disconnect(); await fs.rm(dir, { recursive: true, force: true }); });
   return { adapter, outbound, submitted, events, incoming, get socket() { return socket; }, setLookup(fn) { lookup = fn; },
     emit(messages, extra = {}) { socket.ev.emit('messages.upsert', { type: 'notify', messages: Array.isArray(messages) ? messages : [messages], ...extra }); } };
@@ -90,7 +91,7 @@ test('eventos repetidos são deduplicados por conta, chat e ID; outro grupo mant
   const first = message('same-event-id'); f.emit([first, first]); f.emit(first);
   f.emit(message('same-event-id', '13 Pro 256 quem tem?', { key: { remoteJid: OTHER } }));
   assert.equal(f.events.length, 2); assert.deepEqual(f.events.map(row => row.chatId), [GROUP, OTHER]);
-  await f.adapter.connect({ reconnect: true }); f.socket.ev.emit('connection.update', { connection: 'open' });
+  await f.adapter.connect({ reconnect: true }); f.socket.ev.emit('connection.update', { connection: 'open' }); await new Promise(resolve=>setImmediate(resolve));
   f.emit(first); assert.equal(f.events.length, 2, 'reconexão não limpa dedupe em memória; banco tem ledger separado');
 });
 
@@ -121,7 +122,7 @@ test('referência citada conserva ID e chat atual, sem confiar no participante c
 
 test('não importa histórico nem transforma recuperação não correlacionada em pedido novo; originaltimestamp nunca é atualizado', async t => {
   const f = await fixture(t); const activatedAt = Date.now() - 7200000; enable(f.adapter, { activatedAt });
-  f.emit(message('append-history'), { type: 'append' });
+  f.emit(message('append-history',{messageTimestamp:Math.floor(Date.now()/1000)-600}), { type: 'append',history:true });
   f.emit(message('recovery-history'), { requestId: 'unsolicited-sync' });
   f.emit(message('before-enabled', '13 Pro?', { messageTimestamp: Math.floor((activatedAt - 1000) / 1000) }));
   f.emit(message('future', '13 Pro?', { messageTimestamp: Math.floor(Date.now() / 1000) + 60 }));

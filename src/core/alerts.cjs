@@ -26,22 +26,55 @@ const timestampText = (at, timezone = 'America/Sao_Paulo') => {
 };
 const computerTimezone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Sao_Paulo';
 
+// Short public copy deliberately omits transport identifiers. The original
+// reason/code remains in the occurrence and its trace for the diagnostic area.
+function publicReason(incident) {
+  const reasons = {
+    GROUP_ADMIN_ONLY: 'O grupo permite mensagens apenas de administradores e a conta conectada não é administradora.',
+    WA_GROUP_ADMIN_ONLY: 'O grupo permite mensagens apenas de administradores e a conta conectada não é administradora.',
+    GROUP_NOT_PARTICIPANT: 'A conta conectada não participa do grupo.',
+    WA_GROUP_NOT_PARTICIPANT: 'A conta conectada não participa do grupo.',
+    WA_GROUP_ID_INVALID: 'O grupo selecionado precisa ser atualizado.',
+    WA_GROUP_AUTHORIZATION_CHANGED: 'A autorização para publicar nesse grupo foi alterada.',
+    WA_GROUP_IDENTITY_AMBIGUOUS: 'Não foi possível confirmar a permissão para publicar nesse grupo.'
+  };
+  if (reasons[incident.code]) return reasons[incident.code];
+  const reason = safeDescription(incident.reason).replace(/\s+/g, ' ').trim();
+  if (!reason || /\b[A-Z][A-Z0-9_]{3,}\b/.test(reason) || /@(?:g\.us|lid|s\.whatsapp\.net)|https?:|node_modules|\b(?:socket|stack|TypeError|ReferenceError|Error:|sqlite|jid|lid)\b|\[omitido\]|\d{10,}/i.test(reason)) return 'Motivo não identificado. Consulte o diagnóstico.';
+  return reason.slice(0, 160);
+}
+
 function alertText(incident) {
   const at = timestampText(incident.at, incident.timezone);
-  const reason = safeDescription(incident.reason || 'Falha de envio.').slice(0, 240);
+  const reason = publicReason(incident);
+  const brand = 'Kenned Code Disparos';
   if (incident.event === 'destination') {
-    const summary = incident.summary === true;
-    const connectivity = incident.connectionAvailable === true ? '✅ Os demais grupos elegíveis continuarão sendo processados.' : '⏸️ A conexão geral está indisponível. Os envios estão suspensos até a reconexão.';
-    return `${summary ? '⚠️ Resumo de falhas no grupo' : '⚠️ Não foi possível enviar para um grupo'}\n\n📢 Campanha: ${safeDescription(incident.campaignName || 'Campanha')}\n👥 Grupo: ${safeDescription(incident.groupName || 'Nome indisponível')}\n🆔 ID: ${safeDescription(incident.groupId)}\n📱 Item: ${safeDescription(incident.itemLabel || 'Item não identificado')}\n❗ Motivo: ${reason}\n🔎 Código: ${codeOf(incident.code, 'GROUP_SEND_FAILED')}\n🕒 Ocorrência original: ${at}${summary ? `\n🔁 Recorrências neste período: ${incident.recurrences || 0}\n🕒 Última ocorrência: ${timestampText(incident.lastAt, incident.timezone)}` : ''}\n\n${connectivity}\n🔧 Ação necessária: Revise a conexão ou a permissão do grupo. Verifique novamente o destino no aplicativo antes de reativá-lo. Nenhum envio incerto será repetido automaticamente.`;
+    const connectivity = incident.automationSuppressed ? '⏸️ Os envios automáticos estão pausados.' : incident.connectionAvailable === true ? '✅ Os demais grupos elegíveis continuarão sendo processados.' : '⏸️ A conexão geral está indisponível. Os envios aguardam a recuperação.';
+    return `${incident.summary ? '⚠️ Resumo de falhas no grupo' : '⚠️ Não foi possível enviar para um grupo'}\n\n📢 ${safeDescription(incident.campaignName || 'Campanha')}\n👥 ${safeDescription(incident.groupName || 'Grupo indisponível')}\n${String(incident.itemLabel || '').trim().startsWith('📱') ? safeDescription(incident.itemLabel) : '📱 ' + safeDescription(incident.itemLabel || 'Item não identificado')}\n${reason}\n\n🕒 Ocorrência original: ${at}${incident.summary ? `\nRecorrências neste período: ${incident.recurrences || 0}` : ''}\n\n${connectivity}\nAcesse o painel para revisar esse destino.`;
   }
   if (incident.event === 'disconnect') {
-    const affected = (incident.affectedCampaigns || []).map(c => `📣 ${safeDescription(c.name)} — ${c.pending || 0} mensagens pendentes`).join('\n');
-    return `🚨 WhatsApp desconectado\n\n🕒 Ocorrência original: ${at}\n⚠️ Motivo: ${reason}\n🔎 Código do erro: ${codeOf(incident.code, 'WHATSAPP_DISCONNECTED')}${affected ? `\n\n${affected}` : ''}${incident.recoveredAt ? `\n\n✅ Conexão recuperada: ${timestampText(incident.recoveredAt, incident.timezone)}` : ''}\n\nOs envios da campanha aguardam o próximo horário programado. Este aviso ficou pendente enquanto a conexão estava indisponível. Acesse o Kenned Code Disparos para verificar a conexão.`;
+    const affected = (incident.affectedCampaigns || []).map(c => `${safeDescription(c.name)} — ${c.pending || 0} mensagens pendentes`).join('\n');
+    const recovery = incident.recoveredAt
+      ? `✅ Conexão recuperada: ${timestampText(incident.recoveredAt, incident.timezone)}\nA sessão está pronta. As campanhas seguem seus horários e autorizações.`
+      : incident.needsAuthentication
+        ? '📱 Sua sessão precisa de nova autenticação. Abra o painel para ler o QR Code.'
+        : incident.automaticRecovery === true
+          ? '🔄 Estamos tentando restabelecer a conexão automaticamente.'
+          : '📱 Sua sessão precisa de atenção. Acesse o painel para verificar a conexão.';
+    return `${incident.recoveredAt ? '✅ WhatsApp reconectado!' : '⚠️ WhatsApp desconectado'} — ${brand}\n\n${recovery}\n\n🕒 Ocorrência original: ${at}${affected ? `\n${affected}` : ''}`;
   }
-  if(incident.event==='synchronization')return `⚠️ Sincronização do WhatsApp — Kenned Code Disparos\n\n🕒 Ocorrência: ${at}\n${reason}\n🔎 Código: ${codeOf(incident.code,'WA_DECRYPTION_UNAVAILABLE')}\n\nO conteúdo não foi inventado. Confira o aparelho principal e o diagnóstico da sessão. As demais mensagens elegíveis continuam sendo processadas conforme a conexão.`;
-  if (incident.event === 'qr-required') return `📲 ${incident.recoveredAt ? 'Aviso da leitura de QR Code necessária durante a falha' : 'Nova leitura de QR Code necessária'} — Kenned Code Disparos\n\n🕒 Ocorrência original: ${at}\n⚠️ ${reason}\n\n${incident.recoveredAt ? `✅ Sessão recuperada: ${timestampText(incident.recoveredAt, incident.timezone)}. A conexão já está pronta; as campanhas aguardam o próximo horário programado.` : 'Abra o aplicativo e leia o QR Code em Aparelhos conectados do WhatsApp. As campanhas permanecem pausadas; este aviso só poderá sair quando houver conexão ou um canal independente autorizado.'}`;
-  if (!incident.campaignId && !incident.campaignName) return `${incident.event === 'test' ? '🔔 Teste de alerta' : '🚨 Falha crítica'} — Kenned Code Disparos\n\n🕒 Ocorrência original: ${at}\n⚠️ Motivo: ${reason}\n🔎 Código do erro: ${codeOf(incident.code, 'SYSTEM_ERROR')}\n\nAcesse o sistema para verificar os detalhes. Nenhuma campanha foi ativada por este aviso.`;
-  return `🚨 Campanha interrompida por erro\n\n📣 Campanha: ${String(incident.campaignName || 'Campanha').slice(0, 200)}\n🕒 Data e horário: ${at}\n⚠️ Motivo: ${reason}\n✅ Envios confirmados: ${incident.confirmed || 0}\n⏳ Pendentes: ${incident.pending || 0}\n🔎 Código do erro: ${codeOf(incident.code, 'CAMPAIGN_ERROR')}\n\nAcesse o sistema para verificar os detalhes e decidir sobre a retomada.`;
+  if (incident.event === 'synchronization') return `⚠️ Mensagem ainda indisponível\n\nO WhatsApp não disponibilizou o conteúdo desta mensagem.\n🔄 O sistema continuará acompanhando sua recuperação.\n\n🕒 ${at}\nConsulte o painel se precisar de ajuda.`;
+  if (incident.event === 'qr-required') return `${incident.recoveredAt ? '✅ Sessão recuperada' : '📱 Nova leitura de QR Code necessária'} — ${brand}\n\n${incident.recoveredAt ? `Conexão recuperada: ${timestampText(incident.recoveredAt, incident.timezone)}.\nUm QR Code foi solicitado durante a falha.\nAs campanhas seguem seus horários e autorizações.` : 'Abra o painel e leia o QR Code em Aparelhos conectados do WhatsApp.'}\n\n🕒 Ocorrência original: ${at}`;
+  if (!incident.campaignId && !incident.campaignName) return `${incident.event === 'test' ? '🔔 Teste de alerta' : '⚠️ O sistema precisa de atenção'} — ${brand}\n\n${incident.event === 'test' ? 'Este aviso testa o envio ao responsável configurado. Nenhuma campanha foi ativada.' : 'Acesse o painel para verificar o ocorrido e a ação necessária.'}\n\n🕒 Ocorrência original: ${at}`;
+  return `🚨 Campanha interrompida por erro\n\n📣 ${safeDescription(incident.campaignName || 'Campanha')}\n${reason}\n\n🕒 ${at}\n✅ Envios confirmados: ${incident.confirmed || 0}\n⏳ Pendentes: ${incident.pending || 0}\n\nAcesse o sistema para verificar os detalhes e decidir sobre a retomada.`;
+}
+
+function localCopy(incident, event) {
+  if (event === 'disconnect') return { title: 'WhatsApp desconectado', body: incident.needsAuthentication ? 'Sua sessão precisa de autenticação. Abra o painel para ler o QR Code.' : incident.automaticRecovery ? 'Estamos tentando restabelecer a conexão. Os envios permanecem pausados com segurança.' : 'Sua sessão precisa de atenção. Abra o painel para verificar a conexão.' };
+  if (event === 'qr-required') return { title: 'Nova leitura de QR Code necessária', body: 'Abra o painel e leia o QR Code em Aparelhos conectados do WhatsApp.' };
+  if (event === 'synchronization') return { title: 'Mensagem ainda indisponível', body: 'O WhatsApp ainda não disponibilizou o conteúdo. O sistema continuará acompanhando sua recuperação.' };
+  if (event === 'test') return { title: 'Teste de alerta — Kenned Code Disparos', body: 'Aviso de teste para o responsável configurado. Nenhuma campanha foi ativada.' };
+  return { title: incident.campaignName ? 'Campanha precisa de atenção' : 'O sistema precisa de atenção', body: `${incident.campaignName ? safeDescription(incident.campaignName) + ': ' : ''}${publicReason(incident)} Acesse o painel para verificar os detalhes.` };
 }
 
 // This service never infers delivery from a successful request or socket write.
@@ -159,7 +192,7 @@ class AlertService extends EventEmitter {
 
   _trace(subject, stage, code, description, action, attempts = 0, detail = {}) {
     const level = detail.level || (stage === 'failure' ? subject.status === 'pending' || subject.status === 'uncertain' ? 'warning' : 'error' : code === 'ALERT_SEND_UNCERTAIN' ? 'warning' : stage === 'occurrence' && code !== 'ALERT_TEST' ? subject.event === 'disconnect' ? 'warning' : 'error' : 'info');
-    this._diagnostic(code, description, action, subject.campaignId, attempts, { traceId: subject.traceId || subject.occurrenceId || subject.id, occurrenceId: subject.occurrenceId || subject.id, alertId: subject.occurrenceId ? subject.id : null, recipientId: subject.recipientId || null, targetId: subject.targetId || null, originalAt: subject.originalAt ?? subject.at ?? null, status: subject.status || null, level, error: level === 'error', warning: level === 'warning', stage: `alerta.${stage}`, userId: subject.userId || null, ...detail });
+    this._diagnostic(code, description, action, subject.campaignId, attempts, { traceId: subject.traceId || subject.occurrenceId || subject.id, occurrenceId: subject.occurrenceId || subject.id, alertId: subject.occurrenceId ? subject.id : null, recipientId: subject.recipientId || null, targetId: subject.targetId || null, originalAt: subject.originalAt ?? subject.at ?? null, status: subject.status || null, technicalReason: subject.reason ? technicalDescription({ message: subject.reason }) : null, level, error: level === 'error', warning: level === 'warning', stage: `alerta.${stage}`, userId: subject.userId || null, ...detail });
   }
 
   start() {
@@ -255,7 +288,7 @@ class AlertService extends EventEmitter {
     const existing = this._get('notifications', id);
     if (existing) return existing;
     const blocking = incident.blocking === true || (Boolean(incident.campaignId) && incident.kind !== 'uncertain') || (event === 'disconnect' && incident.affectedCampaigns?.length > 0);
-    const notification = this._save('notifications', { id, occurrenceId: incident.id, traceId: incident.traceId || incident.id, event, title, body: safeDescription(body), at: incident.at, reason: safeDescription(incident.reason), code: codeOf(incident.code, 'ALERT_ERROR'), campaignId: incident.campaignId || null, groupId: incident.groupId || null, groupName: incident.groupName ? safeDescription(incident.groupName) : null, affectedCampaigns: copy(incident.affectedCampaigns || []), pending: incident.pending || 0, active: blocking, blocking, persistentAlarm: blocking, bringToFront: blocking, recipientSnapshot: incident.recipientSnapshot || null, integrationMode: this._mode(), simulation: this._mode() === 'simulated', automationSuppressed: this._stopped(), muted: false });
+    const notification = this._save('notifications', { id, occurrenceId: incident.id, traceId: incident.traceId || incident.id, event, title, body: safeDescription(body), at: incident.at, reason: publicReason(incident), code: codeOf(incident.code, 'ALERT_ERROR'), campaignId: incident.campaignId || null, groupId: incident.groupId || null, groupName: incident.groupName ? safeDescription(incident.groupName) : null, affectedCampaigns: copy(incident.affectedCampaigns || []), pending: incident.pending || 0, active: blocking, blocking, persistentAlarm: blocking, bringToFront: blocking, recipientSnapshot: incident.recipientSnapshot || null, integrationMode: this._mode(), simulation: this._mode() === 'simulated', automationSuppressed: this._stopped(), muted: false });
     this.emit('localAlert', copy(notification));
     this.emit('change');
     return notification;
@@ -273,7 +306,8 @@ class AlertService extends EventEmitter {
     if (!persisted.recipientSnapshot && campaign.lastError?.id === incident.id) this.store.saveCampaign({ ...campaign, lastError: { ...campaign.lastError, recipientSnapshot, independentQueued, automationSuppressed: incident.automationSuppressed } });
     if (!campaign.lastError?.localNotified) {
       const alreadyRecorded = this._get('notifications', `${incident.id}:critical`);
-      this._local(incident, 'critical', incident.kind === 'uncertain' ? 'Envio precisa de revisão' : 'Campanha interrompida por erro', `${incident.campaignName || campaign.name}: ${incident.reason}`);
+      const common = localCopy({ ...incident, campaignName: incident.campaignName || campaign.name }, 'critical');
+      this._local(incident, 'critical', incident.kind === 'uncertain' ? 'Envio precisa de revisão' : common.title, common.body);
       if (!alreadyRecorded) this._trace(incident, 'occurrence', incident.code || 'CAMPAIGN_ERROR', 'Falha da campanha registrada e notificação local exibida.', this._stopped() ? 'A automação interrompida bloqueou novos alertas privados.' : recipientSnapshot.length ? 'Destinatários privados definidos para a ocorrência.' : 'Nenhum destinatário ativo com telefone válido está configurado.');
       if (campaign.lastError?.id === incident.id) {
         const latest = this.store.getCampaign(campaign.id);
@@ -292,8 +326,8 @@ class AlertService extends EventEmitter {
     const value = { ...incident, traceId: incident.traceId || incident.id, event: incident.event || 'critical', at: Number.isFinite(incident.at) ? incident.at : this.now(), integrationMode: this._mode(), simulation: this._mode() === 'simulated' };
     const existing = this._get('notifications', `${value.id}:${value.event}`);
     const recipients = existing?.recipientSnapshot || value.recipientSnapshot || this._recipients(null);
-    const titles = { 'qr-required': 'Nova leitura de QR Code necessária', disconnect: 'WhatsApp desconectado', test: 'Teste de alerta — Kenned Code Disparos', critical: 'Falha crítica — Kenned Code Disparos' };
-    const notification = this._local({ ...value, recipientSnapshot: recipients }, value.event, titles[value.event] || titles.critical, value.event === 'disconnect' ? `${value.reason} Envios pausados com segurança. Use Reconectar WhatsApp.` : value.reason || 'Consulte o diagnóstico do sistema.');
+    const common = localCopy(value, value.event);
+    const notification = this._local({ ...value, recipientSnapshot: recipients }, value.event, common.title, common.body);
     if (!existing) this._trace(value, 'occurrence', value.code || 'SYSTEM_ERROR', 'Ocorrência registrada e notificação local exibida.', this._stopped() ? 'A automação interrompida bloqueou novos alertas privados.' : recipients.length ? 'Alertas privados serão processados pela fila.' : 'Nenhum destinatário ativo com telefone válido está configurado.');
     const text = alertText({ ...value, timezone: computerTimezone() });
     const alerts = recipients.map(recipient => this._queue(value, recipient, 'whatsapp', text)).filter(Boolean);
@@ -759,7 +793,7 @@ class AlertService extends EventEmitter {
       const reason = { internet: 'Sem conexão com a internet.', expired: 'A sessão do WhatsApp expirou; conecte novamente.', session_expired: 'A sessão do WhatsApp expirou; conecte novamente.', restricted: 'O serviço restringiu os envios. Confira os limites e aguarde a liberação da integração.', unexpected: 'O WhatsApp desconectou inesperadamente.' }[status.reasonCode] || 'A conexão com o WhatsApp foi interrompida.';
       const originalAt = typeof status.at === 'number' ? status.at : Date.parse(status.at);
       const affectedCampaigns = this._affectedCampaigns();
-      this.disconnectOccurrence = { id: randomUUID(), at: Number.isFinite(originalAt) ? originalAt : this.now(), code: codeOf(status.errorCode || status.code, 'WHATSAPP_DISCONNECTED'), reason, event: 'disconnect', integrationMode: this._mode(), affectedCampaigns, recipientSnapshot: this._recipients(null), pending: affectedCampaigns.reduce((count, campaign) => count + campaign.pending, 0) };
+      this.disconnectOccurrence = { id: randomUUID(), at: Number.isFinite(originalAt) ? originalAt : this.now(), code: codeOf(status.errorCode || status.code, 'WHATSAPP_DISCONNECTED'), reason, automaticRecovery: this._canReconnect(status), needsAuthentication: ['expired', 'session_expired'].includes(status.reasonCode), event: 'disconnect', integrationMode: this._mode(), affectedCampaigns, recipientSnapshot: this._recipients(null), pending: affectedCampaigns.reduce((count, campaign) => count + campaign.pending, 0) };
       this.store.setSetting?.(`alertDisconnectOccurrence:${this._mode()}`, this.disconnectOccurrence);
       this.recordSystemIncident(this.disconnectOccurrence);
     }
@@ -772,12 +806,20 @@ class AlertService extends EventEmitter {
 
   _canReconnect(status, config = this.store.getSetting('reconnect', {})) {
     const maximum = Number.isInteger(config.maxAttempts) ? Math.max(0, Math.min(10, config.maxAttempts)) : 5;
-    return !this.closed && !this._stopped() && !this.store.persistenceFailed && !this.scheduler?.persistenceFailed && config.enabled !== false && !this.store.getSetting(`manualDisconnect:${this._mode()}`, false) && (!['connecting','qr','connected'].includes(status.state)||this.connectionStalled&&status.state!=='qr') && status.retryable !== false && !['manual', 'expired', 'session_expired', 'restricted'].includes(status.reasonCode) && this.reconnectAttempts < maximum;
+    return !this.closed && this.adapter?.networkAvailable !== false && !this._stopped() && !this.store.persistenceFailed && !this.scheduler?.persistenceFailed && config.enabled !== false && !this.store.getSetting(`manualDisconnect:${this._mode()}`, false) && (!['connecting','qr','connected'].includes(status.state)||this.connectionStalled&&status.state!=='qr') && status.retryable !== false && !['manual', 'expired', 'session_expired', 'restricted'].includes(status.reasonCode) && this.reconnectAttempts < maximum;
+  }
+
+  _recoveryAttention(status, config) {
+    const maximum = Number.isInteger(config.maxAttempts) ? Math.max(0, Math.min(10, config.maxAttempts)) : 5;
+    if (this.closed || !this.disconnectOccurrence || this._stopped() || config.enabled === false || maximum < 1 || this.reconnectAttempts < maximum || ['connected', 'connecting', 'qr'].includes(status?.state) || status?.manual || this.store.getSetting(`manualDisconnect:${this._mode()}`, false)) return;
+    const incident = { ...this.disconnectOccurrence, blocking: false };
+    this._local(incident, 'reconnection-failed', 'Não foi possível reconectar', 'Sua sessão precisa de atenção. Acesse o painel para verificar a conexão.');
   }
 
   _scheduleReconnect(status) {
     const config = this.store.getSetting('reconnect', {});
-    if (!this._canReconnect(status, config) || this.reconnectTimer || this.reconnecting) return;
+    if (!this._canReconnect(status, config)) { this._recoveryAttention(status, config); return; }
+    if (this.reconnectTimer || this.reconnecting) return;
     const base = Math.max(3, Math.min(3600, Number(config.delaySeconds) || 5));
     const maximumDelay = Math.max(base, Math.min(3600, Number(config.maxDelaySeconds) || 120));
     const delay = Math.min(maximumDelay, base * Math.pow(2, this.reconnectAttempts)) * 1000;
@@ -804,6 +846,7 @@ class AlertService extends EventEmitter {
     if(this.closed||this._stopped()||this.store.getSetting(`manualDisconnect:${this._mode()}`,false))return;
     const status=this.adapter?.status||{},config=this.store.getSetting('reconnect',{});
     if(config.enabled===false||status.qr||['manual','session_expired','restricted'].includes(status.reasonCode))return;
+    if(status.state==='disconnected')this._scheduleReconnect(status);
     const deadline=Math.max(15,Math.min(180,Number(config.connectTimeoutSeconds)||45))*1000;
     if(['connecting','connected'].includes(status.state)&&!this._connectionReady(status)&&this.now()-this.connectionPhaseAt>=deadline){
       this.connectionStalled=true;
@@ -826,15 +869,21 @@ class AlertService extends EventEmitter {
       this.recoveryAbort=reject;
       timer=setTimeout(()=>{if(source===this.adapter&&revision===this.adapterRevision){source.abortConnectionAttempt?.();reject(Object.assign(new Error('O preparo da conexão excedeu o prazo. Confira o diagnóstico.'),{code:'WA_RECOVERY_DEADLINE'}));}},Math.max(15,Math.min(180,Number(this.store.getSetting('reconnect',{}).connectTimeoutSeconds)||45))*1000);timer.unref?.();
     });
-    operation=Promise.race([Promise.resolve().then(()=>source.connect({reconnect:true})),deadline]).catch(error=>{if(source===this.adapter&&revision===this.adapterRevision)this.recordRecoveryStatistic('failures');throw error;}).finally(()=>{clearTimeout(timer);if(this.reconnecting===operation){this.reconnecting=null;this.recoveryAbort=null;}});
+    operation=Promise.race([Promise.resolve().then(()=>source.connect({reconnect:true})),deadline]).catch(error=>{if(!this.closed&&source===this.adapter&&revision===this.adapterRevision)this.recordRecoveryStatistic('failures');throw error;}).finally(()=>{clearTimeout(timer);if(this.reconnecting===operation){this.reconnecting=null;this.recoveryAbort=null;if(!this.closed&&this.started&&source===this.adapter&&revision===this.adapterRevision&&!this._connectionReady())this._scheduleReconnect(source.status);}});
     this.reconnecting=operation;return operation;
   }
 
-  networkStateChanged({ online } = {}) {
+  async networkStateChanged({ online } = {}) {
     if (typeof online !== 'boolean') throw new Error('Estado da rede inválido.');
-    if (this.adapter.setNetworkState) return this.adapter.setNetworkState({ online });
-    if (this.adapter.setNetworkOnline) return this.adapter.setNetworkOnline(online);
-    return Promise.resolve();
+    const source=this.adapter,revision=this.adapterRevision,wasOffline=source.networkAvailable===false;
+    const result=source.setNetworkState?await source.setNetworkState({online}):source.setNetworkOnline?await source.setNetworkOnline(online):undefined;
+    if(source!==this.adapter||revision!==this.adapterRevision||this.closed)return result;
+    if(!online){this._cancelReconnect();return result;}
+    if(wasOffline&&!this._stopped()&&!this.store.getSetting(`manualDisconnect:${this._mode()}`,false)&&this.store.getSetting('reconnect',{}).enabled!==false){
+      if(!this.lastNetworkRearmAt||this.now()-this.lastNetworkRearmAt>=60000){this.lastNetworkRearmAt=this.now();this.reconnectAttempts=0;this._diagnostic('WA_NETWORK_RECOVERY_AVAILABLE','O sistema informou retorno da rede.','Agendada recuperação limitada da sessão existente; ainda não significa WhatsApp conectado.',null,0,{stage:'reconexao.rede'});}
+    }
+    if(this.started)this._scheduleReconnect(source.status);
+    return result;
   }
 
   async shutdown() {
@@ -851,4 +900,4 @@ class AlertService extends EventEmitter {
   }
 }
 
-module.exports = { AlertService, alertText, validPhone };
+module.exports = { AlertService, alertText, localCopy, validPhone };

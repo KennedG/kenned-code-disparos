@@ -1,3 +1,4 @@
+const controlledReadiness=require('./fixtures/wa-readiness.cjs');
 'use strict';
 // Production adapter/service and SQLite with a controlled Baileys socket.
 // These checks do not prove delivery to a real WhatsApp account or handset.
@@ -47,8 +48,8 @@ async function fixture(t, options = {}) {
     }
   };
   const adapter = new WhatsAppAdapter({ store, credentialsDir: path.join(dir, 'session'), runtimePlatform: 'win32', ackTimeoutMs: 15, controlTimeoutMs: 100,
-    safeStorage: { isEncryptionAvailable: () => true, encryptString: v => Buffer.from(v), decryptString: v => Buffer.from(v).toString() }, loadLibrary: async () => library });
-  await adapter.connect(); socket.ev.emit('connection.update', { connection: 'open' }); await settle();
+    safeStorage: { isEncryptionAvailable: () => true, encryptString: v => Buffer.from(v), decryptString: v => Buffer.from(v).toString() }, loadLibrary: async () => controlledReadiness(library) });
+  await adapter.connect(); socket.ev.emit('connection.update', { connection: 'open' }); await new Promise(resolve=>setImmediate(resolve)); await settle();
   const searches = new SearchService({ store, adapter, authService: auth, sleep: async () => {} }); searches.start();
   searches.saveSettings({ enabled: true, monitoredGroupIds: [GROUP], commandGroupIds: [], privateCommandsEnabled: true, commandPrivateNumbers: [OWNER_PHONE] }, owner.id);
   t.after(async () => { await searches.shutdown(); await adapter.disconnect(); store.close(); fs.rmSync(dir, { recursive: true, force: true }); });
@@ -126,7 +127,7 @@ test('captura/reconexão preserva IDs, listener único, hora original e ediçõe
   const f = await fixture(t), original = f.message('stable-publication');
   await f.emit(original); const storedTime = f.store.getSearchMessage(GROUP, original.key.id).originalAt;
   const oldSocket = f.socket; await f.adapter.disconnect({ reasonCode: 'unexpected', manual: false });
-  await f.adapter.connect(); f.socket.ev.emit('connection.update', { connection: 'open' }); await settle();
+  await f.adapter.connect(); f.socket.ev.emit('connection.update', { connection: 'open' }); await new Promise(resolve=>setImmediate(resolve)); await settle();
   assert.equal(f.socket.ev.listenerCount('messages.upsert'), 1);
   await f.emit(f.message('stale-socket'), {}, oldSocket); await f.emit(original); await f.emit(f.message('after-reconnect'), { type: 'append' });
   assert.equal(f.store.getSearchMonitorStats().messages, 2); assert.equal(f.store.getSearchMessage(GROUP, 'stale-socket'), undefined);
@@ -154,7 +155,7 @@ test('consulta de grupos iniciada na sessão antiga não contamina a sessão rec
   const f = await fixture(t); let release;
   f.setGroupQuery(() => new Promise(resolve => { release = resolve; }));
   const pending = f.adapter.listGroups(); const rejected = assert.rejects(pending, error => error.code === 'WA_RECIPIENT_CONNECTION_CHANGED'); await settle();
-  await f.adapter.disconnect({ reasonCode: 'unexpected', manual: false }); await f.adapter.connect(); f.socket.ev.emit('connection.update', { connection: 'open' }); await settle();
+  await f.adapter.disconnect({ reasonCode: 'unexpected', manual: false }); await f.adapter.connect(); f.socket.ev.emit('connection.update', { connection: 'open' }); await new Promise(resolve=>setImmediate(resolve)); await settle();
   release({ stale: { id: '120363555555555555@g.us', subject: 'Não deve contaminar' } }); await rejected;
   assert.equal(f.adapter.knownSearchGroups.has('120363555555555555@g.us'), false);
 });
@@ -177,7 +178,7 @@ test('reconexão interna não emite desconexão manual; escolha explícita do us
   await f.adapter.connect({ reconnect: true });
   assert.equal(statuses.some(status => status.manual === true || status.reasonCode === 'manual'), false);
   assert.ok(statuses.some(status => status.reasonCode === 'reconnecting' && status.manual === false));
-  f.socket.ev.emit('connection.update', { connection: 'open' }); await settle();
+  f.socket.ev.emit('connection.update', { connection: 'open' }); await new Promise(resolve=>setImmediate(resolve)); await settle();
   await f.adapter.disconnect(); assert.equal(statuses.at(-1).reasonCode, 'manual'); assert.equal(statuses.at(-1).manual, true);
 });
 
@@ -186,7 +187,7 @@ test('evento tardio do transporte já fechado não consome identificador de publ
   const old = f.socket; old.ev.emit('connection.update', { connection: 'close', lastDisconnect: { error: Object.assign(new Error('controlled-close'), { statusCode: 503 }) } });
   await settle(); assert.equal(f.adapter.status.state, 'disconnected'); await f.emit(late, {}, old);
   assert.equal(f.store.getSearchMonitorStats().messages, 0);
-  await f.adapter.connect(); f.socket.ev.emit('connection.update', { connection: 'open' }); await settle(); await f.emit(late);
+  await f.adapter.connect(); f.socket.ev.emit('connection.update', { connection: 'open' }); await new Promise(resolve=>setImmediate(resolve)); await settle(); await f.emit(late);
   assert.equal(f.store.getSearchMonitorStats().messages, 1);
 });
 
@@ -195,7 +196,7 @@ test('resultado incerto de resposta privada não bloqueia a próxima busca nem �
   const command = id => f.message(id, '!busca iPhone 15 Pro Max 256GB', { key: { remoteJid: `${OWNER_PHONE}@s.whatsapp.net`, participant: undefined } });
   const first = command('uncertain-one'); await f.emit(first); await f.emit(command('uncertain-two'));
   assert.equal(f.sent.length, 2); assert.ok(f.store.listSearchDeliveries().items.every(delivery => delivery.status === 'uncertain'));
-  await f.adapter.disconnect({ reasonCode: 'unexpected', manual: false }); await f.adapter.connect(); f.socket.ev.emit('connection.update', { connection: 'open' }); await settle();
+  await f.adapter.disconnect({ reasonCode: 'unexpected', manual: false }); await f.adapter.connect(); f.socket.ev.emit('connection.update', { connection: 'open' }); await new Promise(resolve=>setImmediate(resolve)); await settle();
   await f.emit(first); await f.searches.waitForIdle(); assert.equal(f.sent.length, 2);
   const firstId = f.sent[0].messageId;
   f.socket.ws.emit('CB:ack,class:message', { attrs: { id: firstId } }); await settle();

@@ -5,7 +5,7 @@
 const { createHash } = require('node:crypto');
 const { normalize, parseQuery, parseOffers } = require('./search-parser.cjs');
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-const MAX_REQUEST = 4096;
+const MAX_REQUEST = 262144;
 const CAPACITIES = new Set([32, 64, 128, 256, 512, 1024, 2048]);
 const modelPatterns = [
   /\biphone\s+(?:\d{1,2}(?:\s+(?:pro\s+max|pro|plus|mini|air))?|(?:xs\s+max|xs|xr|x|se)(?:\s+20\d{2})?)\b/g,
@@ -30,10 +30,13 @@ function requestInput(raw, aliases) {
   // Parse BRL before punctuation folding so 3.500,00 is not mistaken for a
   // capacity or divided into three unrelated numbers.
   let text = raw.normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+  text = text.replace(/\b(ate|maximo(?: de)?|orcamento(?: de)?)\s*(\d+(?:[.,]\d+)?)\s*mil\b/gi,(_,label,amount)=>`${label} ${Number(amount.replace(',','.'))*1000}`);
   text = text.replace(/\b(?:ate|maximo(?: de)?|orcamento(?: de)?)\s*[:=-]?\s*(?:R\s*\$\s*)?(\d{1,3}(?:\.\d{3})+(?:,\d{2})?|\d{1,6}(?:,\d{2})?)(?![\d.]|,\d)/gi, (_, amount) => ` maxbudget ${priceToCents(amount) || 'invalid'} `);
   text = text.replace(/\b(\d{1,3})\s*(?:unidades?|aparelhos?|pecas?|un)\b/gi, ' quantidadepedido $1 ');
   text = text.replace(/\b(\d{1,3})\s+(?=iPhones?\b|Samsung\b|Galaxy\b)/gi, (match, quantity, offset, input) => /quantidadepedido\s*$/.test(input.slice(0, offset)) ? match : ` quantidadepedido ${quantity} `);
-  text = text.replace(/\biphones\b/gi, 'iPhone');
+  text = text.replace(/\b(?:iphones|iphne|ipone|ifone|ihpone|iphnoe)\b/gi, 'iPhone');
+  text = text.replace(/\b(ate|maximo(?: de)?|orcamento(?: de)?)\s*(\d+(?:[.,]\d+)?)\s*mil\b/gi,(_,label,amount)=>`${label} ${Number(amount.replace(',','.'))*1000}`);
+  text = text.replace(/\b(?:quanto (?:ta|esta) saindo (?:o |um )?|valor (?:de |do |de um )?|preco (?:de |do |de um )?)(1[0-9])\b/gi,match=>match.replace(/(1[0-9])$/, 'iPhone $1'));
   text = normalize(text, aliases);
   // Established shop shorthand: "13 Pro 256" or "13 128GB". A bare number
   // alone does not establish an iPhone family or version.
@@ -73,9 +76,12 @@ function parseSpec(model, tail, prefix, aliases) {
   else if (batteries.length === 1) minBattery = batteries[0];
   rest = rest.replace(/\b(?:bateria|saude(?: da bateria)?|battery)\s*(?:minima|minimo|min|de|acima de|a partir de)?\s*\d{1,3}\s*(?:por cento)?\b/g, ' ');
   rest = rest.replace(/\b(32|64|128|256|512|1024|2048)\b(?!\s*(?:gb|tb)\b)/g, '$1 gb');
+  rest = rest.replace(/\b(?:(?:quero|queria|preciso) saber (?:o )?(?:valor|preco)(?: de)?|quanto (?:ta|esta) saindo(?: o)?|quem vende|onde comprar|alguem indica)\b/g,' ');
   rest = rest.replace(/\b(?:para (?:um )?cliente|para meu cliente|pronta entrega|disponivel|disponiveis|urgente)\b/g, ' ');
   rest = rest.replace(/\b(?:alguem|quem|tem|teria|consegue|conseguiria|procuro|procurando|busco|buscando|preciso|precisando|quero|queria|necessito|compro|compraria|comprar|voces|voce|vcs|vc|de|um|uma|algum|alguma|por favor|favor|bom dia|boa tarde|boa noite|pessoal|galera|para hoje|hoje|ai|ainda|com|e|ou)\b/g, ' ').replace(/\s+/g, ' ').trim();
-  const query = parseQuery(`${model} ${rest}`, { aliases });
+  let query;
+  try { query = parseQuery(`${model} ${rest}`, { aliases,maxLength:MAX_REQUEST }); }
+  catch (error) { if (!(error instanceof RangeError)) throw error;query=parseQuery(model,{aliases});reasons.push('request_context_too_long'); }
   if (!query.valid) reasons.push(...query.errors.map(() => 'request_constraints_unclear'));
   const knownStorages = query.storageGB == null || CAPACITIES.has(query.storageGB) || /\btb\b/.test(rest);
   if (!knownStorages) reasons.push('unsupported_storage');
@@ -101,15 +107,16 @@ function classifyPurchaseIntent(raw, { text, spans, models } = {}) {
   const explicit = /\b(?:procuro|procurando|busco|buscando|preciso|precisando|necessito|compro|compraria|quero|queria|comprar)\b/.test(body);
   const first = references[0], last = references.at(-1);
   const directQuestion = /\b(?:tem|teria|consegue|conseguiria)\s+(?:um\s+|uma\s+|algum\s+|alguma\s+)?$/.test(body.slice(0, first.start).trim()) || /^\s*(?:quem\s+|alguem\s+)?(?:tem|teria)\b/.test(body.slice(last.end));
-  const buying = procurement || explicit || directQuestion;
+  const priceQuestion=/\b(?:quanto (?:ta|esta|sai|custa)|(?:quero|queria) saber (?:o )?(?:valor|preco)|qual (?:o )?(?:valor|preco))\b/.test(body);
+  const buying = procurement || explicit || directQuestion || priceQuestion;
   if (/\b(?:nao quero|nao preciso(?: mais)?|nao procuro|nao estou (?:mais )?procurando|ja consegui|ja achei|ja encontrei|pode cancelar)\b/.test(body)) return result('none', 'negative_or_closed_request');
-  if (/\b(?:vale a pena|compensa|qual (?:e )?(?:o )?melhor|recomenda|recomendam|opiniao|comparacao|comparando|comparar|versus|vs|diferenca|quanto vale|preco de revenda|por quanto (?:vendo|revendo)|quero saber|queria saber|preciso saber|como (?:usar|configurar|formatar|resetar|desbloquear|arrumar))\b/.test(body)) return result('none', 'discussion_not_purchase');
+  if (/\b(?:vale a pena|compensa|qual (?:e )?(?:o )?melhor|recomenda|recomendam|opiniao|comparacao|comparando|comparar|versus|vs|diferenca|quanto vale|preco de revenda|por quanto (?:vendo|revendo)|como (?:usar|configurar|formatar|resetar|desbloquear|arrumar))\b/.test(body)) return result('none', 'discussion_not_purchase');
   if (/\b(?:conserto|consertar|reparo|reparar|assistencia|assistencia tecnica|desbloqueio|desbloquear|display|carcaca|pelicula|capinha|carregador|cabo|acessorio|acessorios)\b/.test(body) || /\b(?:troca|trocar|trocando)\s+(?:(?:a|o|de|do|da)\s+)*(?:tela|bateria|camera|conector)\b/.test(body) || /\b(?:tela|bateria|camera|conector)\s+(?:(?:de|do|da)\s+)?(?:iphone|samsung|galaxy)\b/.test(body)) return result('none', 'service_or_accessory_not_phone_request');
   if (/\b(?:tem (?:um )?defeito|tem problema|esta com problema|nao liga|nao carrega|esquentando|travando|parou de funcionar)\b/.test(body)) return result(buying ? 'ambiguous' : 'none', 'technical_context_needs_review');
   const seller = /\b(?:tenho|vendo|vendendo|venda|a vista|parcelas?|entrada|quem quer|alguem quer|tem interesse|estou com)\b/.test(body) || !buying && /\b(?:disponivel|disponiveis|pronta entrega)\b/.test(body);
   const statedPrice = /\br\s*\$/i.test(raw) && !/\bmaxbudget\b/.test(body);
   if (seller || statedPrice) return result(buying && !/\b(?:quem quer|alguem quer|tem interesse)\b/.test(body) ? 'ambiguous' : 'none', 'seller_or_mixed_intent');
-  if (buying) return result('high', explicit ? 'explicit_purchase_request' : 'availability_request');
+  if (buying) return result('high', priceQuestion?'price_purchase_request':explicit ? 'explicit_purchase_request' : 'availability_request');
   // Accepted shop shorthand must contain nothing beyond known product
   // constraints and a question mark. Unknown words are retained for review.
   if (/\?/.test(raw) && candidates.length && candidates.every(model => model.complete)) return result('high', 'product_question_shorthand');
@@ -121,7 +128,12 @@ function parseRequest(raw, { aliases } = {}) {
   if (typeof raw !== 'string' || raw.length > MAX_REQUEST) return { recognized: false, complete: false, safe: false, needsReview: false, models: [], reviewReasons: ['request_too_long'], intentConfidence: 'none', intentReasons: ['request_too_long'], intentKey: null, familyKey: null };
   const closure = closureRequest(raw); if (closure) return closure;
   const text = requestInput(raw, aliases), spans = modelSpans(text);
-  if (!spans.length) return { recognized: false, complete: false, safe: false, needsReview: false, models: [], reviewReasons: ['model_not_recognized'], intentConfidence: 'none', intentReasons: ['model_not_recognized'], intentKey: null, familyKey: null, closure: false };
+  if (!spans.length) {
+    const category=/\biphone\b/.test(text)?'iPhone':/\b(?:celular|celulares|aparelho|aparelhos|telefone|smartphone)\b/.test(text)?'Celular':null;
+    const buying=/\b(?:quem vende|alguem (?:tem|com|indica)|tem alguem|preciso|procuro|busco|comprar|onde comprar|queria|quero)\b/.test(text),seller=/\b(?:vendo|vendendo|tenho|pronta entrega|disponiveis|quem quer|tem interesse)\b/.test(text),technical=/\b(?:conserto|reparo|assistencia|pelicula|capinha|carregador|desbloqueio|qual melhor|vale a pena)\b/.test(text);
+    if(category&&buying&&!seller&&!technical&&!/\b(?:nao quero|nao preciso|ja consegui)\b/.test(text))return{recognized:true,complete:false,safe:false,needsReview:true,models:[],summary:`Procura por ${category} — modelo a confirmar`,category,intentConfidence:'ambiguous',intentReasons:['general_purchase_request'],reviewReasons:['exact_model_required'],intentKey:digest(['general',category,text]),familyKey:digest(['general',category]),closure:false,originalText:raw};
+    return { recognized: false, complete: false, safe: false, needsReview: false, models: [], reviewReasons: ['model_not_recognized'], intentConfidence: 'none', intentReasons: ['model_not_recognized'], intentKey: null, familyKey: null, closure: false };
+  }
   const models = spans.slice(0, 10).map((span, index) => {
     const prefix = text.slice(index ? spans[index - 1].end : 0, span.start);
     let tail = text.slice(span.end, spans[index + 1]?.start ?? text.length);

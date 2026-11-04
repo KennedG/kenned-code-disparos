@@ -66,7 +66,7 @@ test('backend deletion confirms the current group name, pauses its binding, canc
 
 test('backend deletion aborts a source download and late image bytes cannot recreate the campaign', async t => {
   const pending = deferred(), f = await fixture(t, { download: () => pending.promise }), record = f.inject('DELETING-IN-DOWNLOAD'); await until(() => f.downloadCalls.length === 1); const signal = f.downloadCalls[0].signal;
-  assert.equal(await f.service.call('deleteCampaign', { id: record.campaignId }), true); await until(() => signal.aborted); assert.equal(f.store.getSourcePublication(record.id).status, 'removed'); assert.equal(f.store.getSourcePublication(record.id).protectedContext, null); assert.equal(f.store.listMedia().length, 0);
+  assert.equal(await f.service.call('deleteCampaign', { id: record.campaignId }), true); await until(() => signal.aborted); assert.equal(f.store.getSourcePublication(record.id).status, 'removed'); assert.equal(f.store.getSourcePublication(record.id).protectedContext ?? null, null); assert.equal(f.store.listMedia().length, 0);
   pending.resolve({ buffer: IMAGE, name: 'late.png', mime: 'image/png' }); await tick(); await tick(); assert.equal(f.store.getCampaign(record.campaignId), undefined); assert.equal(f.store.listMedia().length, 0); assert.equal(f.native.length, 1); assert.equal(f.adapter.sourceCapture.enabled, false);
 });
 

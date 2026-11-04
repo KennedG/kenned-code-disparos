@@ -528,3 +528,13 @@ test('indexed aggregate queries replace loading old history and accept compact g
   await f.scheduler.activate('c1'); await f.scheduler.tick();
   assert.equal(f.calls.length, 1); assert.equal(f.calls[0].item.id, 'two');
 });
+
+test('R12 advisory media preparation runs inside configured spacing and never submits early',async t=>{
+ const f=fixture({count:1,changes:{items:[{id:'i1',type:'text',text:'first'},{id:'i2',type:'image',mediaId:'m1',caption:'Original 📱'}]}}),prepared=[],sent=[],tokens=new Map();t.after(()=>f.scheduler.shutdown());
+ f.adapter.prepareCampaignSend=async(target,item,_media,{signal})=>{assert(!signal.aborted);prepared.push({at:f.clock.value,item:item.id});const token=Object.freeze({id:item.id});tokens.set(token,item.id);return token;};f.adapter.discardCampaignPreparation=token=>tokens.delete(token);
+ f.adapter.send=async(_target,item,_media,options)=>{options.beforeSubmit();sent.push({id:item.id,at:f.clock.value,prepared:!!options.preparation});if(options.preparation)assert.equal(tokens.get(options.preparation),item.id);return{status:'confirmed',messageId:item.clientMessageId};};
+ f.scheduler.sleep=async ms=>{await new Promise(r=>setImmediate(r));f.clock.value+=ms;};await f.scheduler.activate('c1');await f.scheduler.tick();assert.equal(sent.length,2);assert.equal(sent[1].at-sent[0].at,3000);assert.equal(sent[1].prepared,true);assert.equal(prepared[0].at,sent[0].at);assert.equal(tokens.size,0);
+});
+test('R12 a stalled optional preparation never blocks a due submission and is discarded on pause',async t=>{
+ const f=fixture({count:1,changes:{items:[{id:'i1',type:'text',text:'first'},{id:'i2',type:'image',mediaId:'m1',caption:'Original'}]}});t.after(()=>f.scheduler.shutdown());let signal,release;f.adapter.prepareCampaignSend=async(_t,_i,_m,o)=>{signal=o.signal;return new Promise(r=>release=r);};let calls=0;f.adapter.send=async(_g,item,_m,o)=>{o.beforeSubmit();assert.equal(o.preparation,null);calls++;return{status:'confirmed',messageId:item.clientMessageId};};f.scheduler.sleep=async ms=>{await new Promise(r=>setImmediate(r));f.clock.value+=ms;};await f.scheduler.activate('c1');await f.scheduler.tick();assert.equal(calls,2);assert.equal(signal.aborted,true);release(null);
+});

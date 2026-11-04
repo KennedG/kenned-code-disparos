@@ -87,3 +87,22 @@ button[aria-busy=true]{cursor:progress}.row-actions{flex-wrap:wrap}
 @media(max-width:1100px){#uptime-page .stats-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:650px){#uptime-page .stats-grid{grid-template-columns:1fr}#uptime-page .panel-body,#captured-message-tools .panel-body{padding:14px}.captured-message-card{padding:14px}.row-actions .button{white-space:normal}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.001ms!important;transition-duration:.001ms!important;scroll-behavior:auto!important}}
+/* Shared presentation: readable controls and clear keyboard/touch help. */
+.button{min-height:38px;border-radius:9px;font-size:12px;font-weight:600;line-height:1.4}
+.button.small{min-height:32px;padding:7px 11px;font-size:11px}.button:active:not(:disabled){transform:translateY(1px)}
+.icon-button{min-width:34px;min-height:34px;flex-shrink:0}.text-button{min-height:30px}
+.field label,.field>label{line-height:1.5}input,select,textarea{scroll-margin:25px}.field input,.field select,.field textarea{font-size:13px}
+.field input:focus,.field select:focus,.field textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 12%,transparent)}
+.panel{border-radius:14px}.panel-header h2{line-height:1.4}.panel-body{min-width:0}.table-scroll{min-width:0;overscroll-behavior-x:contain}
+.table-scroll td{line-height:1.55}.table-scroll tbody tr:hover{background:color-mix(in srgb,var(--accent) 3%,transparent)}
+.warning-note,.info-note{line-height:1.65}.empty-state{padding:40px 22px}.empty-state p{max-width:520px;margin-inline:auto}
+.modal-body{overflow-anchor:none;scrollbar-gutter:stable}.modal{border-radius:16px}.modal-header{gap:18px}.modal-title p{max-width:680px;line-height:1.55}
+.campaign-media-preview .asset-preview{width:240px;height:180px;max-width:100%;object-fit:contain}
+.initial-loader{animation:loader-reveal .2s ease both}@keyframes loader-reveal{from{opacity:.4}to{opacity:1}}
+#version,.sidebar-version{display:none!important}
+.action-help-tooltip{position:fixed;z-index:1500;max-width:min(330px,calc(100vw - 16px));background:var(--surface);color:var(--text);border:1px solid var(--accent);border-radius:10px;padding:11px 14px;box-shadow:var(--shadow);font-size:12px;line-height:1.55;pointer-events:none;overflow-wrap:anywhere}
+.action-help-notice{position:fixed;z-index:1400;bottom:20px;left:50%;transform:translateX(-50%);max-width:calc(100vw - 28px);padding:11px 17px;background:var(--accent-bg);border:1px solid var(--accent);border-radius:10px;color:var(--text);font-size:12px;line-height:1.5;box-shadow:var(--shadow);pointer-events:none}
+#action-help-toggle[aria-pressed=true]{background:var(--accent-bg);border-color:var(--accent);color:var(--accent);width:auto;min-width:38px;padding-inline:10px;font-size:11px}
+body.action-help-mode button:not([data-action=stop-all]):not(#action-help-toggle){cursor:help}
+@media(max-width:700px){.button{min-height:40px}.icon-button{min-width:38px;min-height:38px}.modal-title h2{font-size:18px}.modal-footer-actions{flex-wrap:wrap}.action-help-notice{bottom:12px;width:calc(100vw - 28px)}.row-actions .button{white-space:normal}#action-help-toggle[aria-pressed=true]{max-width:80px}}
+@media(prefers-reduced-motion:reduce){.button:active:not(:disabled){transform:none}.initial-loader{animation:none}}

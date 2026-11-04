@@ -29,7 +29,8 @@ function fixture(t, { connected = true, error, settings = {} } = {}) {
   };
   store.saveEntity('alert_recipients', { id: 'particular', name: 'Particular autorizado', phone: PHONE, enabled: true });
   const adapter = new WhatsAppAdapter({ store, ackTimeoutMs: 15 });
-  adapter.status = { state: connected ? 'connected' : 'disconnected', mode: 'whatsapp' };
+  adapter.status = { state: connected ? 'connected' : 'disconnected', mode: 'whatsapp', serverAuthenticated:true };
+  adapter.initialSyncVerified=true;
   adapter.library = {};
   adapter.socket = { user: { id: STORE_PHONE + '@s.whatsapp.net' }, end() {},
     async sendMessage(target, content, options) { submitted.push({ target, content, options }); if (error) throw error; return { key: { id: options.messageId }, status: 2 }; }
@@ -111,7 +112,7 @@ test('recipient linked to a deactivated user cannot receive a pending alert', as
   f.store.saveEntity('alert_recipients', { ...f.store.getEntity('alert_recipients', 'particular'), userId: 'responsible' });
   const alert = await f.service.testRecipient(PHONE, 'owner-test', { recipientId: 'particular' }); assert.equal(alert.status, 'pending');
   f.store.saveEntity('users', { ...f.store.getEntity('users', 'responsible'), active: false });
-  f.adapter.status = { state: 'connected', mode: 'whatsapp' }; await f.service.flush();
+  f.adapter.status = { state: 'connected', mode: 'whatsapp',serverAuthenticated:true }; await f.service.flush();
   assert.equal(f.submitted.length, 0); assert.equal(f.store.getEntity('alerts', alert.id).status, 'failed');
 });
 
@@ -121,7 +122,7 @@ test('disconnect emits local alert immediately and sends pending private alert o
   f.adapter.emit('status', f.adapter.status);
   assert.equal(f.local.length, 1); assert.equal(f.local[0].at, originalAt); assert.equal(f.submitted.length, 0);
   let alert = f.store.listEntities('alerts')[0]; assert.equal(alert.status, 'pending'); assert.equal(alert.lastAcceptedAt, undefined);
-  f.advance(3600000); f.adapter.status = { state: 'connected', mode: 'whatsapp' }; f.adapter.emit('status', f.adapter.status);
+  f.advance(3600000); f.adapter.status = { state: 'connected', mode: 'whatsapp',serverAuthenticated:true }; f.adapter.emit('status', f.adapter.status);
   await new Promise(resolve => setImmediate(resolve)); await f.service.flush();
   assert.equal(f.submitted.length, 1); alert = f.store.getEntity('alerts', alert.id);
   assert.equal(alert.originalAt, originalAt); assert.equal(alert.status, 'confirmed'); assert.equal(alert.lastAcceptedAt, f.now);

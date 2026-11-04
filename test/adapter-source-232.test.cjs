@@ -1,3 +1,4 @@
+const controlledReadiness=require('./fixtures/wa-readiness.cjs');
 'use strict';
 
 const test = require('node:test');
@@ -28,8 +29,8 @@ async function fixture(t, { submissionTimeoutMs = 35, ackTimeoutMs = 15 } = {}) 
   };
   const store = { dir, getGroup: id => ({ id, name: id === GROUP ? 'Grupo de origem' : 'Destino', authorized: true, simulation: false }),
     registerOutboundMessageId: (id, context) => { if (outbound.has(id)) return { changes: 0 }; outbound.set(id, context); return { changes: 1 }; }, isOutboundMessageId: id => outbound.has(id) };
-  const adapter = new WhatsAppAdapter({ store, credentialsDir: dir, safeStorage: { isEncryptionAvailable: () => true, encryptString: text => Buffer.from(text), decryptString: buffer => buffer.toString() }, loadLibrary: async () => library, runtimePlatform: 'win32', submissionTimeoutMs, ackTimeoutMs, controlTimeoutMs: 35 });
-  await adapter.connect(); socket.ev.emit('connection.update', { connection: 'open' });
+  const adapter = new WhatsAppAdapter({ store, credentialsDir: dir, safeStorage: { isEncryptionAvailable: () => true, encryptString: text => Buffer.from(text), decryptString: buffer => buffer.toString() }, loadLibrary: async () => controlledReadiness(library), runtimePlatform: 'win32', submissionTimeoutMs, ackTimeoutMs, controlTimeoutMs: 35 });
+  await adapter.connect(); socket.ev.emit('connection.update', { connection: 'open' }); await new Promise(resolve=>setImmediate(resolve));
   t.after(async () => { await adapter.disconnect(); await fs.rm(dir, { recursive: true, force: true }); });
   return { adapter, socket, library, store, metadata, submitted, outbound, setSend(fn) { send = fn; } };
 }

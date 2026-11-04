@@ -1,3 +1,4 @@
+const controlledReadiness=require('./fixtures/wa-readiness.cjs');
 'use strict';
 
 // The real production adapter and authenticated event pipeline are exercised
@@ -51,9 +52,9 @@ async function fixture(t, { controlTimeoutMs = 1000 } = {}) {
         } };
       return socket;
     } };
-  const adapter = new WhatsAppAdapter({ store: { dir }, credentialsDir: dir, runtimePlatform: 'win32', safeStorage: protection(), loadLibrary: async () => library, controlTimeoutMs, ackTimeoutMs: 50 });
+  const adapter = new WhatsAppAdapter({ store: { dir }, credentialsDir: dir, runtimePlatform: 'win32', safeStorage: protection(), loadLibrary: async () => controlledReadiness(library), controlTimeoutMs, ackTimeoutMs: 50 });
   t.after(async () => { await adapter.disconnect(); await fs.rm(dir, { recursive: true, force: true }); });
-  await adapter.connect(); socket.ev.emit('connection.update', { connection: 'open' });
+  await adapter.connect(); socket.ev.emit('connection.update', { connection: 'open' }); await new Promise(resolve=>setImmediate(resolve));
   return { adapter, sends, queries, lookups, library, get socket() { return socket; },
     setQuery(fn) { queryBehavior = fn; }, setLookup(fn) { lookupBehavior = fn; },
     incoming(text = '!status', extra = {}) {

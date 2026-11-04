@@ -1,3 +1,4 @@
+const controlledReadiness=require('./fixtures/wa-readiness.cjs');
 'use strict';
 
 // These are controlled-socket integration tests. The real adapter, SQLite,
@@ -71,7 +72,7 @@ async function fixture(t, { aliasProof = 'valid' } = {}) {
   };
   const adapter = new WhatsAppAdapter({ store, credentialsDir: path.join(dir, 'fixture-session'),
     safeStorage: { isEncryptionAvailable: () => true, encryptString: text => Buffer.from(text), decryptString: bytes => bytes.toString() },
-    loadLibrary: async () => library, runtimePlatform: 'win32', ackTimeoutMs: 100, controlTimeoutMs: 2000 });
+    loadLibrary: async () => controlledReadiness(library), runtimePlatform: 'win32', ackTimeoutMs: 100, controlTimeoutMs: 2000 });
   const auth = new AuthService({ store,
     identityAliases: number => adapter.verifiedPhoneAliases(number),
     prepareIdentity: (context, phones) => adapter.prepareIdentityAliases(context, phones) });
@@ -89,7 +90,7 @@ async function fixture(t, { aliasProof = 'valid' } = {}) {
   controller = makeController();
   adapter.on('transportDiagnostic', record => { diagnostics.push(record); store.addDiagnostic(record); });
   adapter.on('incoming', context => { contexts.push(context); tasks.push(controller.handle(context)); });
-  await adapter.connect(); socket.ev.emit('connection.update', { connection: 'open' });
+  await adapter.connect(); socket.ev.emit('connection.update', { connection: 'open' }); await new Promise(resolve=>setImmediate(resolve));
   t.after(async () => { controller.close(); if (alerts) await alerts.shutdown(); await adapter.disconnect(); store.close(); await fs.rm(dir, { recursive: true, force: true }); });
   let serial = 0;
   const message = (text, patch = {}) => ({ message: { conversation: text }, messageTimestamp: Math.floor(Date.now() / 1000), ...patch,

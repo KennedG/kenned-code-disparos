@@ -1,3 +1,4 @@
+const controlledReadiness=require('./fixtures/wa-readiness.cjs');
 'use strict';
 
 const test = require('node:test');
@@ -55,11 +56,11 @@ async function fixture(t, { ackTimeoutMs = 30, submissionTimeoutMs = 90000, cont
   const safeStorage = testProtection();
   const adapter = new WhatsAppAdapter({
     store: { dir, getGroup: id => id === 'a@g.us' ? { id, authorized: true, simulation: false } : null },
-    credentialsDir: dir, safeStorage, loadLibrary: async () => library, runtimePlatform: 'win32', ackTimeoutMs, submissionTimeoutMs, controlTimeoutMs
+    credentialsDir: dir, safeStorage, loadLibrary: async () => controlledReadiness(library), runtimePlatform: 'win32', ackTimeoutMs, submissionTimeoutMs, controlTimeoutMs
   });
   t.after(async () => { await adapter.disconnect(); await fs.rm(dir, { recursive: true, force: true }); });
   await adapter.connect();
-  socket.ev.emit('connection.update', { connection: 'open' });
+  socket.ev.emit('connection.update', { connection: 'open' }); await new Promise(resolve=>setImmediate(resolve));
   return { adapter, dir, safeStorage, library, get socket() { return socket; }, get options() { return options; }, setSendBehavior(fn) { sendBehavior = fn; } };
 }
 
@@ -170,9 +171,9 @@ test('reconectar cria outro transporte e preserva a sessão cifrada', async t =>
   assert.equal(ended, 1);
   assert.equal(f.options.auth.creds.token, 'saved-token');
   assert.equal(f.adapter.status.state, 'connecting');
-  previous.ev.emit('connection.update', { connection: 'open' });
+  previous.ev.emit('connection.update', { connection: 'open' }); await new Promise(resolve=>setImmediate(resolve));
   assert.equal(f.adapter.status.state, 'connecting');
-  f.socket.ev.emit('connection.update', { connection: 'open' });
+  f.socket.ev.emit('connection.update', { connection: 'open' }); await new Promise(resolve=>setImmediate(resolve));
   assert.equal(f.adapter.status.state, 'connected');
 });
 
@@ -378,7 +379,7 @@ test('queda de internet fecha transporte, mantém sessão e marca envio pendente
   f.adapter.setNetworkOnline(true);
   assert.equal(f.adapter.status.state, 'disconnected', 'network availability must not start an unlimited reconnect loop');
   await f.adapter.connect();
-  f.socket.ev.emit('connection.update', { connection: 'open' });
+  f.socket.ev.emit('connection.update', { connection: 'open' }); await new Promise(resolve=>setImmediate(resolve));
   await f.adapter.disconnect();
   assert.equal(f.adapter.status.reasonCode, 'manual');
   assert.equal(f.adapter.status.retryable, false);
@@ -466,7 +467,7 @@ test('falha tardia do transporte antigo não restringe a nova conexão', async t
   await f.adapter.disconnect();
   assert.equal((await old).status, 'uncertain');
   await f.adapter.connect();
-  f.socket.ev.emit('connection.update', { connection: 'open' });
+  f.socket.ev.emit('connection.update', { connection: 'open' }); await new Promise(resolve=>setImmediate(resolve));
   rejectOld({ output: { statusCode: 403 } });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(f.adapter.status.state, 'connected');
@@ -537,9 +538,9 @@ test('prova da conversa privada persiste protegida na sessão e resiste a reiní
   const secret = f.adapter.replyProofKey.toString('hex');
   assert.equal((await fs.readFile(path.join(f.dir, 'session.dpapi'))).includes(secret), false);
   await f.adapter.disconnect();
-  const restarted = new WhatsAppAdapter({ store: f.adapter.store, credentialsDir: f.dir, safeStorage: f.safeStorage, loadLibrary: async () => f.library, runtimePlatform: 'win32' });
+  const restarted = new WhatsAppAdapter({ store: f.adapter.store, credentialsDir: f.dir, safeStorage: f.safeStorage, loadLibrary: async () => controlledReadiness(f.library), runtimePlatform: 'win32' });
   t.after(() => restarted.disconnect());
-  await restarted.connect(); f.socket.ev.emit('connection.update', { connection: 'open' });
+  await restarted.connect(); f.socket.ev.emit('connection.update', { connection: 'open' }); await new Promise(resolve=>setImmediate(resolve));
   assert.equal((await restarted.resolveReplyRecipient(incoming)).jid, incoming.chatId);
   f.socket.user = { id: '5562998880000@s.whatsapp.net' };
   await assert.rejects(restarted.resolveReplyRecipient(incoming), error => error.code === 'WA_REPLY_CONTEXT_INVALID');
@@ -564,13 +565,13 @@ test('identificação privada factual sobrevive à reconexão e reinício proteg
   f.socket.ev.emit('messages.upsert', { type: 'notify', messages: [{ key: { id: 'RECIPIENT_HINT_RECEIVED', remoteJid: lid, remoteJidAlt: pn + '@s.whatsapp.net', fromMe: false }, messageTimestamp: Math.floor(Date.now() / 1000), message: { conversation: 'Olá' } }] });
   await f.adapter.authStore.writeChain;
   await f.adapter.disconnect();
-  await f.adapter.connect(); f.socket.ev.emit('connection.update', { connection: 'open' });
+  await f.adapter.connect(); f.socket.ev.emit('connection.update', { connection: 'open' }); await new Promise(resolve=>setImmediate(resolve));
   f.socket.onWhatsApp = async () => { throw new Error('must not query known recipient after reconnect'); };
   assert.equal((await f.adapter.resolveRecipient(pn)).jid, lid);
   await f.adapter.disconnect();
-  const restarted = new WhatsAppAdapter({ store: f.adapter.store, credentialsDir: f.dir, safeStorage: f.safeStorage, loadLibrary: async () => f.library, runtimePlatform: 'win32' });
+  const restarted = new WhatsAppAdapter({ store: f.adapter.store, credentialsDir: f.dir, safeStorage: f.safeStorage, loadLibrary: async () => controlledReadiness(f.library), runtimePlatform: 'win32' });
   t.after(() => restarted.disconnect());
-  await restarted.connect(); f.socket.ev.emit('connection.update', { connection: 'open' });
+  await restarted.connect(); f.socket.ev.emit('connection.update', { connection: 'open' }); await new Promise(resolve=>setImmediate(resolve));
   f.socket.onWhatsApp = async () => { throw new Error('must not query known recipient after restart'); };
   assert.equal((await restarted.resolveRecipient(pn)).jid, lid);
   restarted.protocolRecipientHints.get(pn).receivedAt = Date.now() - 8 * 86400000;

@@ -50,7 +50,7 @@
       ],
       "icon": "assets/icon.ico",
       "signExecutable": false,
-      "artifactName": "Kenned-Code-Disparos-Setup-2.3.2-Revisao-R10-${arch}.exe"
+      "artifactName": "Kenned-Code-Disparos-Setup-${arch}.exe"
     },
     "nsis": {
       "script": "scripts/installer.nsi",
@@ -72,5 +72,5 @@
       "en-US"
     ]
   },
-  "releaseRevision": "revisao-operacional-r10"
+  "releaseRevision": "revisao-integrada-r12"
 }

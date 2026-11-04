@@ -129,7 +129,8 @@ test('a restarted adapter reuses durable server acceptance without submission, w
   await f.reopen();
   let submissions = 0;
   const adapter = new WhatsAppAdapter({ store: f.store });
-  adapter.status = { state: 'connected', mode: 'whatsapp' };
+  adapter.status = { state: 'connected', mode: 'whatsapp',serverAuthenticated:true };
+  adapter.initialSyncVerified=true; // Controlled authenticated/session-ready fixture, no real server.
   adapter.library = {};
   adapter.socket = { user: { id: DEST }, sendMessage() { submissions++; throw new Error('must not repeat transport'); } };
   const accepted = await adapter._submitVerified(DEST, { text: 'Same durable operation' }, 'R5-SQL-ACCEPTED');

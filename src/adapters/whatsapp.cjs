@@ -5,6 +5,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { randomBytes, createHash, createHmac, timingSafeEqual } = require('node:crypto');
 const { normalizePhone } = require('../core/phone.cjs');
+const { CampaignPreparation } = require('../core/campaign-preparation.cjs');
 
 const AUTH_FILE = 'session.dpapi';
 const ACK_TIMEOUT_MS = 20000;
@@ -224,7 +225,7 @@ class WhatsAppAdapter extends EventEmitter {
     this.deliveryProofs = new Map();
     this.replyProofKey = null;
     this.identityHydrations = new Map();
-    this.pendingDecryption = new Map();this.decryptionHealth={since:Date.now(),pendingObserved:0,recovered:0,expired:0,lastPendingAt:null,lastRecoveredAt:null,lastExpiredAt:null};
+    this.pendingDecryption = new Map();this.resolvedDecryption=new Map();this.decryptionHealth={since:Date.now(),pendingObserved:0,recovered:0,expired:0,lastPendingAt:null,lastRecoveredAt:null,lastExpiredAt:null};
     this.commandPrefix = '!busca';
     this.submissionTraceIds = new Map();
     this.sourceCapture = { enabled: false, groupIds: new Set(), activatedAt: 0, importFrom: 0, importUntil: 0 };
@@ -232,6 +233,7 @@ class WhatsAppAdapter extends EventEmitter {
     this.groupMetadataCache = new Map();
     this.groupMetadataRequests = new Map();
     this.networkSubmissions = new Set();
+    this.campaignPreparation=new CampaignPreparation({directory:()=>this.store?.dir,getGeneration:()=>this.generation,getSocket:()=>this.socket});
     this.opportunityCapture = { enabled: false, monitoredGroupIds: new Set(), allowOwnMessages: false, activatedAt: 0 };
     this.seenOpportunities = new Map();
     this.captureHealth = { receivedEvents: 0, lastEventAt: null, lastConnectionAt: null,
@@ -289,24 +291,144 @@ class WhatsAppAdapter extends EventEmitter {
     const outgoing = ['transport.recipient', 'transport.submitting', 'transport.accepted', 'transport.delivered', 'transport.failed'].includes(stage);
     const unknownPrivate = !chatId.endsWith('@g.us') && message?.messageStubType === (this.library?.WAMessageStubType?.CIPHERTEXT ?? 2);
     const commandCandidate = this._commandCandidate(message);
-    if (!outgoing && !commandCandidate && !unknownPrivate) return;
+    if (!outgoing && !commandCandidate && !unknownPrivate && !String(code).startsWith('WA_DECRYPTION_')) return;
     const traceId = outgoing ? this._submissionTrace(messageId, operationTraceId) || this._receiveTraceId(key) : this._receiveTraceId(key);
     // Deliberately exclude text, raw protocol objects, credentials and signed reply proofs.
-    const level = stage === 'transport.failed' ? 'error' : stage === 'transport.ignored' || stage === 'transport.waiting' ? 'warning' : 'info';
+    const level = stage === 'transport.failed' ? 'error' : stage === 'transport.ignored' || stage === 'transport.waiting' || code === 'WA_DECRYPTION_UNAVAILABLE' ? 'warning' : 'info';
     this.emit('transportDiagnostic', { traceId, messageId, at: Date.now(), level, stage, code, description,
       detail: { isGroup: chatId.endsWith('@g.us'), fromMe: key.fromMe === true, commandCandidate, ...detail } });
   }
 
   _decryptionKey(message, generation = this.generation) {
     const key = message?.key || {};
-    return `${generation}:${accountJid(key.remoteJid) || key.remoteJid || ''}:${key.id || ''}`;
+    return `${this._ownAccount().id}:${accountJid(key.remoteJid) || key.remoteJid || ''}:${key.id || ''}`;
+  }
+
+  _decryptionSettings() {
+    const raw = this.store?.getSetting?.('synchronization', {}) || {};
+    return { waitSeconds: Math.max(30, Math.min(86400, Number(raw.messageWaitSeconds) || 120)),
+      maximum: Math.max(100, Math.min(10000, Number(raw.maxPending) || 2000)) };
+  }
+
+  _ensureDecryptionLedger() {
+    const account = this._ownAccount().id;
+    if (!account || this.decryptionAccount === account) return;
+    this.decryptionAccount = account;
+    this.decryptionLedgerKey = `waDecryption:whatsapp:${createHash('sha256').update(account).digest('hex')}`;
+    this.pendingDecryption.clear(); this.resolvedDecryption.clear();
+    const saved = this.store?.getSetting?.(this.decryptionLedgerKey, {}) || {};
+    for (const row of Array.isArray(saved.pending) ? saved.pending.slice(0, 10000) : []) {
+      if (row?.accountId !== account || typeof row.id !== 'string' || !Number.isFinite(row.timestamp) || !row.message?.key?.id) continue;
+      this.pendingDecryption.set(row.id, row);
+    }
+    for (const row of Array.isArray(saved.resolved) ? saved.resolved.slice(-1000) : []) {
+      if (row?.accountId === account && typeof row.id === 'string') this.resolvedDecryption.set(row.id, row);
+    }
+  }
+
+  _persistDecryptionLedger() {
+    if (!this.decryptionLedgerKey || !this.store?.setSetting) return;
+    this.store.setSetting(this.decryptionLedgerKey, { pending: [...this.pendingDecryption.values()], resolved: [...this.resolvedDecryption.values()].slice(-1000) });
+  }
+
+  _decryptionSender(message) {
+    const key = message?.key || {};
+    if (key.fromMe) return this._ownAccount().id;
+    const group = String(key.remoteJid || '').endsWith('@g.us');
+    return accountJid(group ? key.participant : key.remoteJid);
+  }
+
+  _sameDecryptionEnvelope(message, pending) {
+    if (!pending || pending.accountId !== this._ownAccount().id || !pending.timestamp ||
+        pending.timestamp !== messageTimestamp(message?.messageTimestamp) || pending.fromMe !== (message?.key?.fromMe === true)) return false;
+    const sender = this._decryptionSender(message);
+    if (sender && sender === pending.senderId) return true;
+    const currentPhone = phoneFromJid(sender) || this.contacts.get(sender)?.phoneNumber;
+    const originalPhone = phoneFromJid(pending.senderId) || this.contacts.get(pending.senderId)?.phoneNumber;
+    return Boolean(currentPhone && originalPhone && currentPhone === originalPhone);
   }
 
   _isPendingRecovery(message, generation = this.generation) {
-    const pending = this.pendingDecryption.get(this._decryptionKey(message, generation));
-    const timestamp = messageTimestamp(message?.messageTimestamp);
-    return Boolean(pending && pending.expiresAt >= Date.now() && timestamp === pending.timestamp &&
-      (message?.key?.fromMe === true) === pending.fromMe);
+    if (generation !== this.generation) return false;
+    this._ensureDecryptionLedger();
+    return this._sameDecryptionEnvelope(message, this.pendingDecryption.get(this._decryptionKey(message)));
+  }
+
+  _unavailableMessage(message) {
+    const content = messageContent(message?.message);
+    const placeholder = content?.type === 'text' && /^(?:aguardando mensagem\.?\s*(?:essa a[cç][aã]o pode (?:demorar|levar) alguns (?:instantes|segundos)\.?)?|waiting for (?:this )?message\.?\s*(?:this may take a while\.?)?)$/i.test(content.text.trim());
+    return placeholder || (!content && message?.messageStubType === (this.library?.WAMessageStubType?.CIPHERTEXT ?? 2));
+  }
+
+  _rememberUnavailable(message, event, generation) {
+    if (generation !== this.generation || !this._unavailableMessage(message)) return false;
+    this._ensureDecryptionLedger();
+    const key = message.key || {}, now = Date.now(), timestamp = messageTimestamp(message.messageTimestamp), id = this._decryptionKey(message);
+    if (!this.decryptionAccount || !key.id || !timestamp || timestamp > now + 30000) return true;
+    if (this.resolvedDecryption.has(id) || this.pendingDecryption.has(id)) return true;
+    if (event.history || event.requestId || !['notify','append'].includes(event.type) || timestamp < Math.max(this.connectStartedAt - 5000, now - 120000)) return true;
+    const chatId = accountJid(key.remoteJid) || key.remoteJid;
+    const channels = { searches: this._captureChatAllowed(chatId), source: this._sourceChatAllowed(chatId), opportunity: this._opportunityChatAllowed(chatId) };
+    if (!Object.values(channels).some(Boolean) && !accountJid(chatId)) return true;
+    const config = this._decryptionSettings();
+    if (this.pendingDecryption.size >= config.maximum) {
+      if (!this.decryptionCapacityWarned) { this.decryptionCapacityWarned = true; this._captureFailure('WA_DECRYPTION_CAPACITY', 'O acompanhamento de mensagens indisponíveis atingiu o limite. As pendências existentes foram preservadas; revise a sessão e o diagnóstico.'); }
+      return true;
+    }
+    const safeKey = {};
+    for (const field of ['id','remoteJid','participant','participantAlt','remoteJidAlt']) if (typeof key[field] === 'string' && key[field].length <= 512) safeKey[field] = key[field];
+    safeKey.fromMe = key.fromMe === true;
+    const row = { id, accountId: this.decryptionAccount, message: { key: safeKey, messageStubType: this.library?.WAMessageStubType?.CIPHERTEXT ?? 2 },
+      timestamp, senderId: this._decryptionSender(message), fromMe: safeKey.fromMe, firstObservedAt: now, warningAt: now + config.waitSeconds * 1000,
+      warnedAt: null, channels, displayName: typeof message.pushName === 'string' ? message.pushName.slice(0,500) : '' };
+    this.pendingDecryption.set(id,row); this._persistDecryptionLedger();
+    this.decryptionHealth.pendingObserved++; this.decryptionHealth.lastPendingAt = now;
+    this._transportDiagnostic(row.message, 'transport.waiting', 'WA_DECRYPTION_PENDING', 'Mensagem ainda indisponível. Aguardando o conteúdo original do WhatsApp.');
+    return true;
+  }
+
+  _resolveDecryption(message) {
+    const id = this._decryptionKey(message), pending = this.pendingDecryption.get(id);
+    if (!this._sameDecryptionEnvelope(message,pending)) return;
+    this.pendingDecryption.delete(id);
+    this.resolvedDecryption.set(id, { ...pending, resolvedAt: Date.now() });
+    while (this.resolvedDecryption.size > 1000) this.resolvedDecryption.delete(this.resolvedDecryption.keys().next().value);
+    this._persistDecryptionLedger(); this.decryptionCapacityWarned = false;
+    this.decryptionHealth.recovered++; this.decryptionHealth.lastRecoveredAt = Date.now();
+    this._transportDiagnostic(pending.message,'transport.recovered','WA_DECRYPTION_RECOVERED','Conteúdo original disponibilizado pelo WhatsApp; processamento identificado sem duplicação.');
+  }
+
+  _processInboundBatch(event, generation) {
+    if (generation !== this.generation) return;
+    this._ensureDecryptionLedger();
+    const messages=[];
+    for (const message of event.messages || []) {
+      if (this._rememberUnavailable(message,event,generation)) continue;
+      const id=this._decryptionKey(message), resolved=this.resolvedDecryption.get(id);
+      if (resolved && this._sameDecryptionEnvelope(message,resolved)) continue;
+      messages.push(message);
+    }
+    if (!messages.length) return;
+    const batch={...event,messages};
+    this._captureUpsert(batch,generation);this._sourceUpsert(batch,generation);this._opportunityUpsert(batch,generation);this._incoming(batch,generation);
+    for(const message of messages) if(messageContent(message.message))this._resolveDecryption(message);
+  }
+
+  _recoverDecryptionUpdate(event, generation) {
+    if (generation !== this.generation || !event?.key?.id || !event.update?.message) return false;
+    this._ensureDecryptionLedger();
+    const pending=this.pendingDecryption.get(this._decryptionKey({key:event.key}));
+    if(!pending)return false;
+    const message={key:{...pending.message.key,...event.key},message:event.update.message,messageTimestamp:pending.timestamp/1000,pushName:pending.displayName};
+    if(!this._sameDecryptionEnvelope(message,pending))return false;
+    this._processInboundBatch({type:'notify',requestId:'pending-decryption-update',messages:[message]},generation);
+    return true;
+  }
+
+  getDecryptionState() {
+    this._ensureDecryptionLedger();
+    return { pending: this.pendingDecryption.size, overdue: [...this.pendingDecryption.values()].filter(row=>row.warnedAt).length,
+      waitSeconds: this._decryptionSettings().waitSeconds, capacity: this._decryptionSettings().maximum, ...this.decryptionHealth };
   }
 
   _status(state, detail, extras = {}) {
@@ -340,6 +462,7 @@ class WhatsAppAdapter extends EventEmitter {
   }
 
   abortConnectionAttempt(reason = 'Conexão sem prontidão no prazo configurado.') {
+    this.campaignPreparation.discard();
     this.connectionRequestRevision=(this.connectionRequestRevision||0)+1;
     this.generation++;this.connectPromise=null;
     const socket=this.socket;this.socket=null;this._resolveAllPending();
@@ -348,6 +471,8 @@ class WhatsAppAdapter extends EventEmitter {
   }
 
   async _connect() {
+    this.campaignPreparation.discard();
+    this.pendingNotificationsReceived=false;this.syncNotificationsKnown=false;this.initialSyncVerified=false;
     const requestRevision=this.connectionRequestRevision||0;
     if (!this.networkAvailable) {
       this._status('disconnected', 'Sem conexão com a internet. A tentativa de conexão foi adiada.', { reasonCode: 'internet', manual: false, retryable: true, errorCode: 'NETWORK_OFFLINE' });
@@ -360,7 +485,6 @@ class WhatsAppAdapter extends EventEmitter {
     this.recipientCache.clear();
     this.verifiedRecipientAliases.clear();
     this.recipientResolutions.clear();
-    this.pendingDecryption.clear();
     this.groupMetadataCache.clear();
     this.groupMetadataRequests.clear();
     this.networkSubmissions.clear();
@@ -409,6 +533,7 @@ class WhatsAppAdapter extends EventEmitter {
         keepAliveIntervalMs: 30000
       });
       this.socket = socket;
+      this.syncNotificationsKnown=typeof socket.ev?.isBuffering==='function';
       socket.ev.on('creds.update', update => {
         if (generation !== this.generation) return;
         this.authStore.updateCreds(update).catch(() => {
@@ -443,6 +568,7 @@ class WhatsAppAdapter extends EventEmitter {
       socket.ev.on('messages.update', updates => {
         if (generation !== this.generation) return;
         for (const event of updates || []) {
+          if(this._recoverDecryptionUpdate(event,generation))continue;
           this._captureUpdate(event);
           this._sourceUpdate(event);
           this._opportunityUpdate(event);
@@ -513,17 +639,20 @@ class WhatsAppAdapter extends EventEmitter {
 
   async _connectionUpdate(update, socket, generation) {
     if (generation !== this.generation) return;
+    if(typeof update.receivedPendingNotifications==='boolean'){this.syncNotificationsKnown=true;this.pendingNotificationsReceived=update.receivedPendingNotifications;}
     if (update.qr) {
       const qr = await require('qrcode').toDataURL(update.qr, { errorCorrectionLevel: 'M', margin: 2, width: 300 });
       if (generation === this.generation && socket === this.socket && !this.requestedDisconnect && this.status.state !== 'connected') this._status('connecting', 'No WhatsApp, abra Aparelhos conectados e leia o QR Code. Integração não oficial.', { qr });
     }
-    if (update.connection === 'open') {
+    if (update.connection === 'open' || update.receivedPendingNotifications === true && this.status.state !== 'connected') {
       if (socket !== this.socket || this.requestedDisconnect) return;
       const readiness = this._transportReadiness(socket);
       if (!readiness.ready) {
         this._status('connecting', readiness.detail, { ready: false, reasonCode: readiness.reasonCode, errorCode: readiness.reasonCode });
         return;
       }
+      if(typeof socket.fetchBlocklist!=='function'){this._status('connecting','A sessão ainda não confirmou autenticação. Consulte o diagnóstico.',{operationalState:'connected-with-problems',ready:false,errorCode:'WA_AUTH_PROBE_UNAVAILABLE'});return;}
+      if(this.openingOwner?.generation===generation)return;const openingOwner={generation};this.openingOwner=openingOwner;try{
       if(typeof socket.fetchBlocklist==='function'){
         this._status('connecting','Autenticando a sessão com o servidor do WhatsApp…',{operationalState:'synchronizing',ready:false});
         try { await this._boundedControl(()=>socket.fetchBlocklist(),{timeoutMs:Math.min(this.controlTimeoutMs,15000)}); }
@@ -531,9 +660,15 @@ class WhatsAppAdapter extends EventEmitter {
         if(socket!==this.socket||generation!==this.generation||this.requestedDisconnect)return;
         this.authenticatedProbeAt=Date.now();
       }
+      try{await this._waitForInitialSync(socket,generation);}catch(error){if(socket===this.socket&&generation===this.generation)this.abortConnectionAttempt('A sincronização ainda não foi concluída. A recuperação continuará com tentativas limitadas.');return;}
+      if(socket!==this.socket||generation!==this.generation||this.requestedDisconnect)return;
+      this.initialSyncVerified=this.syncNotificationsKnown&&this.pendingNotificationsReceived;
+      if(!this.initialSyncVerified){this._status('connecting','Aguardando confirmação da sincronização.',{operationalState:'synchronizing',ready:false,errorCode:'WA_SYNC_NOT_CONFIRMED'});return;}
+      this._ensureDecryptionLedger();
       this.restartCount = 0;
       this.captureHealth.lastConnectionAt = Date.now();
-      this._status('connected', 'WhatsApp conectado por Baileys, integração não oficial. Use apenas grupos autorizados.',{operationalState:typeof socket.fetchBlocklist==='function'?'connected':'connected-with-problems',serverAuthenticated:typeof socket.fetchBlocklist==='function',serverVerifiedAt:this.authenticatedProbeAt||null});
+      this._status('connected', 'WhatsApp conectado por Baileys, integração não oficial. Use apenas grupos autorizados.',{operationalState:typeof socket.fetchBlocklist==='function'&&this.initialSyncVerified?'connected':'connected-with-problems',serverAuthenticated:typeof socket.fetchBlocklist==='function',synchronizationConfirmed:this.initialSyncVerified,synchronizationSource:this.initialSyncVerified?'pending-notifications-and-buffer-flush':'not-reported',serverVerifiedAt:this.authenticatedProbeAt||null});
+      }finally{if(this.openingOwner===openingOwner)this.openingOwner=null;}
     }
     if (update.connection !== 'close') return;
     this.socket = null;
@@ -609,6 +744,7 @@ class WhatsAppAdapter extends EventEmitter {
   }
 
   async disconnect({ logout = false, reasonCode = 'manual', manual = reasonCode === 'manual' } = {}) {
+    this.campaignPreparation.discard();
     this.requestedDisconnect = Boolean(manual);
     this.generation += 1;
     this.networkSubmissions.clear();
@@ -648,18 +784,28 @@ class WhatsAppAdapter extends EventEmitter {
     return result;
   }
 
+  async _waitForInitialSync(socket,generation) {
+    const deadline=Date.now()+Math.min(this.controlTimeoutMs,25000);
+    this._status('connecting','Sincronizando o WhatsApp…',{operationalState:'synchronizing',ready:false});
+    while(!this.syncNotificationsKnown||!this.pendingNotificationsReceived||socket.ev?.isBuffering?.()===true){
+      if(socket!==this.socket||generation!==this.generation||this.requestedDisconnect)throw definitiveError('Sessão alterada durante a sincronização.',true,'WA_SYNC_SESSION_CHANGED');
+      if(Date.now()>=deadline)throw definitiveError('Sincronização ainda não concluída.',true,'WA_INITIAL_SYNC_TIMEOUT');
+      await new Promise(resolve=>setTimeout(resolve,25));
+    }
+  }
+
   _transportReadiness(socket = this.socket) {
     const own = this._ownAccount();
     const transportOpen = typeof socket?.ws?.isOpen === 'boolean' ? socket.ws.isOpen : null;
     const ready = Boolean(socket && socket === this.socket && own.id && typeof socket.sendMessage === 'function' && transportOpen !== false && !this.requestedDisconnect && this.networkAvailable !== false);
     const reasonCode = !socket ? 'WA_CONNECTION_OFFLINE' : !own.id ? 'WA_SESSION_IDENTITY_PENDING' : transportOpen === false ? 'WA_TRANSPORT_NOT_OPEN' : this.requestedDisconnect ? 'WA_MANUAL_DISCONNECT' : this.networkAvailable === false ? 'NETWORK_OFFLINE' : typeof socket.sendMessage !== 'function' ? 'WA_SEND_UNSUPPORTED' : 'WA_SESSION_READY';
     return { ready, accountId: own.id, transportOpen, reasonCode,
-      detail: ready ? 'Sessão autenticada e transporte prontos para envio.' : 'A sessão ainda não está pronta para enviar. Aguarde a conexão ou leia o QR Code, quando solicitado.' };
+      detail: ready ? 'Transporte disponível; verificando a sessão.' : 'A sessão ainda não está pronta para enviar. Aguarde a conexão ou leia o QR Code, quando solicitado.' };
   }
 
   getConnectionReadiness() {
     const result = this._transportReadiness();
-    return { ...result, ready: result.ready && this.status.state === 'connected', state: this.status.state, mode: 'whatsapp', simulation: false };
+    return { ...result, ready: result.ready && this.status.state === 'connected'&&this.status.serverAuthenticated===true&&this.initialSyncVerified===true, authenticated:this.status.serverAuthenticated===true,synchronized:this.initialSyncVerified===true,state: this.status.state, mode: 'whatsapp', simulation: false };
   }
 
   async testConnection({ signal, timeoutMs } = {}) {
@@ -709,6 +855,7 @@ class WhatsAppAdapter extends EventEmitter {
     // Baileys emits append for locally published messages and some recent
     // offline deliveries. It is not proof of history by itself. Old/recovered
     // history stays opt-in; only a current, identified publication is live.
+    if(this._isPendingRecovery(message,generation)&&String(message.key?.remoteJid||'').endsWith('@g.us'))return true;
     return Boolean(message?.key?.id && timestamp && timestamp >= Math.max(this.connectStartedAt - 5000, now - 120000) && timestamp <= now + 30000);
   }
 
@@ -899,10 +1046,12 @@ class WhatsAppAdapter extends EventEmitter {
       }
       const timestamp = messageTimestamp(message.messageTimestamp);
       if (!timestamp || timestamp > now + 30000) continue;
-      const history = (event.type !== 'notify' && !this._isLiveAppend(message, event, generation)) || timestamp < this.sourceCapture.activatedAt ||
+      const recoveredContent=this._isPendingRecovery(message,generation);
+      const history = (!recoveredContent && event.type !== 'notify' && !this._isLiveAppend(message, event, generation)) || timestamp < this.sourceCapture.activatedAt ||
         (typeof event.requestId === 'string' && !this._isPendingRecovery(message, generation));
       if (history && (!this._sourceHistoryEnabled() || timestamp < this.sourceCapture.importFrom || timestamp > this.sourceCapture.importUntil)) continue;
       const context = this._sourceContext(message, { history });
+      if(context&&recoveredContent)context.recoveredContent=true;
       if (!context) continue;
       const dedupeId = `${context.accountId}:${context.chatId}:${context.messageId}`;
       if (this.seenPublications.has(dedupeId)) continue;
@@ -961,7 +1110,7 @@ class WhatsAppAdapter extends EventEmitter {
     const key = message?.key || {};
     if (!this._opportunityChatAllowed(key.remoteJid) || typeof key.id !== 'string' || !key.id || key.id.length > 512) return null;
     const content = messageContent(message.message, { edits });
-    if (content?.type !== 'text' || !content.text.trim() || content.text.length > 16000) return null;
+    if (content?.type !== 'text' || !content.text.trim() || content.text.length > 262144) return null;
     if (this._commandCandidate(message)) return null;
     const { contact, ...identity } = this._identityContext(key, true);
     if (!identity.identityVerified || identity.automaticMessage ||
@@ -979,9 +1128,10 @@ class WhatsAppAdapter extends EventEmitter {
   }
 
   _opportunityUpsert(event, generation) {
-    if (generation !== this.generation || !this.opportunityCapture.enabled || event?.type !== 'notify') return;
+    if (generation !== this.generation || !this.opportunityCapture.enabled || !['notify','append'].includes(event?.type) || event.history===true) return;
     for (const message of event.messages || []) {
       if (!this._opportunityChatAllowed(message.key?.remoteJid)) continue;
+      if(event.type==='append'&&!this._isLiveAppend(message,event,generation))continue;
       const body = unwrapMessage(message.message), protocol = body.protocolMessage;
       if (protocol?.key?.id) {
         if (protocol.key.remoteJid && protocol.key.remoteJid !== message.key.remoteJid) continue;
@@ -997,6 +1147,7 @@ class WhatsAppAdapter extends EventEmitter {
       }
       if (typeof event.requestId === 'string' && event.requestId && !this._isPendingRecovery(message, generation)) continue;
       const context = this._opportunityContext(message); if (!context) continue;
+      if(this._isPendingRecovery(message,generation))context.recoveredContent=true;
       const dedupeId = `${context.accountId}:${context.chatId}:${context.messageId}`;
       if (this.seenOpportunities.has(dedupeId)) continue;
       this.seenOpportunities.set(dedupeId, Date.now());
@@ -1074,19 +1225,13 @@ class WhatsAppAdapter extends EventEmitter {
         const hydrated = phone ? { ...message, key: { ...key, [isGroup ? 'participantAlt' : 'remoteJidAlt']: pn } } : message;
         if (phone) this._rememberContacts([{ id: jid, phoneNumber: pn }]);
         const batch = { ...event, messages: [hydrated] };
-        this._captureUpsert(batch, generation);
-        this._sourceUpsert(batch, generation);
-        this._opportunityUpsert(batch, generation);
-        this._incoming(batch, generation);
+        this._processInboundBatch(batch,generation);
       }).finally(() => { clearTimeout(timer); this.identityHydrations.delete(hydrationId); });
       this.identityHydrations.set(hydrationId, pending);
     }
     if (ready.length) {
       const batch = { ...event, messages: ready };
-      this._captureUpsert(batch, generation);
-      this._sourceUpsert(batch, generation);
-      this._opportunityUpsert(batch, generation);
-      this._incoming(batch, generation);
+      this._processInboundBatch(batch,generation);
     }
   }
 
@@ -1278,9 +1423,11 @@ class WhatsAppAdapter extends EventEmitter {
       // recovery of a recent live ciphertext already observed by this socket:
       // rc14 uses requestId when the linked phone supplies its decrypted body.
       const recovered = typeof event.requestId === 'string' && event.requestId.length > 0;
-      const history = (recovered && !this._isPendingRecovery(message, generation)) || timestamp < Math.max(this.connectStartedAt - 5000, now - 120000);
+      const recoveredContent=this._isPendingRecovery(message,generation);
+      const history = !recoveredContent&&((recovered && !recoveredContent) || timestamp < Math.max(this.connectStartedAt - 5000, now - 120000));
       const context = this._captureContext(message, { history });
       if (!context) continue;
+      if(recoveredContent){context.recoveredContent=true;if(timestamp<Math.max(this.connectStartedAt-5000,now-120000))context.dataOnly=true;}
       const dedupeId = `${context.chatId}:${context.messageId}`;
       if (this.seenOffers.has(dedupeId)) continue;
       this.seenOffers.set(dedupeId, now);
@@ -1488,7 +1635,10 @@ class WhatsAppAdapter extends EventEmitter {
     if (socket !== this.socket || generation !== this.generation || !this.getConnectionReadiness().ready) throw definitiveError('A conexão mudou antes da submissão. Nenhuma mensagem foi enviada.', true, 'WA_RECIPIENT_CONNECTION_CHANGED');
   }
 
-  async send(groupId, item, media, { beforeSubmit, traceId, signal, timeoutMs } = {}) {
+  async prepareCampaignSend(groupId,item,media,options={}) {this._assertSignal(options.signal);if(!this.getConnectionReadiness().ready)return null;return this.campaignPreparation.prepare(groupId,item,media,options);}
+  discardCampaignPreparation(token){this.campaignPreparation.discard(token);}
+
+  async send(groupId, item, media, { beforeSubmit, traceId, signal, timeoutMs, preparation } = {}) {
     this._assertSignal(signal);
     if (this.status.state !== 'connected' || !this.socket) throw definitiveError('WhatsApp desconectado. Envios pausados.', true);
     if (typeof groupId !== 'string' || !groupId.endsWith('@g.us')) throw definitiveError('O destino precisa ser um grupo do WhatsApp.');
@@ -1501,7 +1651,7 @@ class WhatsAppAdapter extends EventEmitter {
     }
     // Keep text submission synchronous up to socket.sendMessage, so an
     // immediate ACK or disconnect cannot race an unnecessary promise turn.
-    const content = item?.type === 'text' ? this._textContent(item) : await this._managedContent(item, media);
+    const content = item?.type === 'text' ? this._textContent(item) : await this.campaignPreparation.consume(preparation,groupId,item,media,{signal}) || await this._managedContent(item, media);
     this._assertSignal(signal);
     this._assertTransport(socket, generation);
     // Media reads are asynchronous. Check local authorization again after them.
@@ -1892,13 +2042,19 @@ class WhatsAppAdapter extends EventEmitter {
     this.healthProbe=(async()=>{try{await this._boundedControl(()=>socket.fetchBlocklist(),{timeoutMs:Math.min(this.controlTimeoutMs,10000)});this._assertTransport(socket,generation);this.authenticatedProbeAt=Date.now();this.status={...this.status,serverAuthenticated:true,serverVerifiedAt:this.authenticatedProbeAt};return true;}catch(error){if(socket===this.socket&&generation===this.generation&&!this.requestedDisconnect){this._transportDiagnostic({},'connection.health','WA_HEALTH_CHECK_FAILED','O servidor não confirmou a sessão no prazo; recuperação controlada será iniciada.');this.abortConnectionAttempt('Sessão sem resposta na verificação operacional. Aguardando recuperação.');}return false;}finally{this.healthProbe=null;}})();return this.healthProbe;
   }
 
-  expirePendingDecryption(now=Date.now()){let count=0,first;for(const[id,pending]of this.pendingDecryption)if(pending.expiresAt<now){first ||= pending.message;this.pendingDecryption.delete(id);count++;}if(count){this.decryptionHealth.expired+=count;this.decryptionHealth.lastExpiredAt=now;this._transportDiagnostic(first||{},'transport.recovery','WA_DECRYPTION_UNAVAILABLE',`${count} mensagem(ns) sem conteúdo original após o prazo. Revise a sessão; nenhum conteúdo foi inventado.`,{expired:count});}return count;}
+  expirePendingDecryption(now=Date.now()) {
+    this._ensureDecryptionLedger();let count=0,first;
+    for(const pending of this.pendingDecryption.values())if(!pending.warnedAt&&pending.warningAt<=now){pending.warnedAt=now;first ||= pending.message;count++;}
+    if(count){this._persistDecryptionLedger();this.decryptionHealth.expired+=count;this.decryptionHealth.lastExpiredAt=now;this._transportDiagnostic(first,'transport.recovery','WA_DECRYPTION_UNAVAILABLE',`${count} mensagem(ns) ainda indisponível(is). O acompanhamento do conteúdo original continuará.`,{overdue:count,preserved:true});}
+    return count;
+  }
 
   _incoming(event, generation) {
     if (generation !== this.generation) return;
     const now = Date.now();
     this.expirePendingDecryption(now);
     for (const message of event.messages || []) {
+      if(this._rememberUnavailable(message,event,generation))continue;
       const key = message.key || {};
       const recovered = typeof event.requestId === 'string' && event.requestId.length > 0;
       if ((event?.type !== 'notify' && !this._isLiveAppend(message, event, generation)) || (recovered && !this._isPendingRecovery(message, generation))) {
@@ -1927,18 +2083,9 @@ class WhatsAppAdapter extends EventEmitter {
       else if (body.videoMessage) { type = 'video'; text = body.videoMessage.caption || ''; }
       else if (body.documentMessage) { type = 'document'; text = body.documentMessage.caption || ''; }
       else {
-        // Do not consume its command ID before decryption succeeds. Without
-        // this, a ciphertext event permanently suppresses the recovered body.
-        const ciphertext = this.library?.WAMessageStubType?.CIPHERTEXT ?? this.library?.proto?.WebMessageInfo?.StubType?.CIPHERTEXT ?? 2;
-        if (message.messageStubType === ciphertext) {
-          if(!this.pendingDecryption.has(this._decryptionKey(message,generation))){this.decryptionHealth.pendingObserved++;this.decryptionHealth.lastPendingAt=now;}
-          this.pendingDecryption.set(this._decryptionKey(message, generation), { message:{key:{...key}},timestamp, fromMe: key.fromMe === true, expiresAt: now + 120000 });
-          while (this.pendingDecryption.size > 2000) this.pendingDecryption.delete(this.pendingDecryption.keys().next().value);
-          this._transportDiagnostic(message, 'transport.waiting', 'WA_DECRYPTION_PENDING', 'Mensagem recebida sem conteúdo decifrado. Aguardando recuperação suportada pela integração.');
-        } else this._transportDiagnostic(message, 'transport.ignored', 'WA_MESSAGE_CONTENT_UNSUPPORTED', 'Evento sem texto ou mídia compatível; não interpretado como comando.');
+        this._transportDiagnostic(message, 'transport.ignored', 'WA_MESSAGE_CONTENT_UNSUPPORTED', 'Evento sem texto ou mídia compatível; não interpretado como comando.');
         continue;
       }
-      if(this.pendingDecryption.delete(this._decryptionKey(message, generation))){this.decryptionHealth.recovered++;this.decryptionHealth.lastRecoveredAt=now;this._transportDiagnostic(message,'transport.recovered','WA_DECRYPTION_RECOVERED','Conteúdo original recuperado pela integração. Processamento único liberado.');}
       if (isGroup && type !== 'text' && this._sourceChatAllowed(chatId)) {
         this._transportDiagnostic(message, 'transport.ignored', 'WA_SOURCE_CAPTION_DATA', 'Legenda do grupo de origem tratada somente como conteúdo, sem executar comandos.');
         continue;
@@ -1966,6 +2113,7 @@ class WhatsAppAdapter extends EventEmitter {
       context.replyProof = this._replyProof(context);
       this._transportDiagnostic(message, 'transport.identity', context.verified ? 'WA_IDENTITY_RESOLVED' : 'WA_IDENTITY_UNRESOLVED', context.verified ? 'Remetente identificado pelo protocolo; autorização será verificada pelo serviço.' : 'Telefone do remetente indisponível ou divergente. Nenhum telefone foi inferido do nome ou do identificador interno.', { identityVerified: context.identityVerified, verified: context.verified, automaticMessage: context.automaticMessage, recoveredAfterDecryption: recovered });
       this.emit('incoming', context);
+      this._resolveDecryption(message);
     }
   }
 

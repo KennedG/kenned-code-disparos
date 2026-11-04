@@ -1,22 +1,19 @@
-# Kenned Code Disparos 2.3.2 · R10
+# Kenned Code Disparos
 
-Revisão operacional sobre a base 2.3.2 R9, sem vendas e financeiro. Inclui recuperação de conexão, contato privado explícito em Oportunidades, UPTIME e pesquisa das mensagens capturadas. Consulte [atualização, uso e recuperação](docs/r10/ATUALIZACAO-E-RECUPERACAO.md).
+Revisão integrada da linha existente, sem vendas, caixa, financeiro, estoque comercial ou IA. Inclui recuperação de conexão, captura persistente de oportunidades e mensagens ainda indisponíveis, relatório diário configurável, UPTIME independente e preparo limitado de mídias durante os intervalos.
 
-Instalador: **Kenned-Code-Disparos-Setup-2.3.2-Revisao-R10-x64.exe**. WhatsApp real e Windows físico ainda exigem homologação autorizada; os resultados controlados acompanham a entrega. As notas anteriores abaixo são histórico e documentação das funcionalidades preservadas.
+**Instalador Windows:** `Kenned-Code-Disparos-Setup-x64.exe`.
 
-**Vencimento confirmado do teste ou licença:** ficam disponíveis somente a tela de licença e o botão de contato com o desenvolvedor. Consulta, edição, exportação, automações e painel de TV ficam bloqueados; dados permanecem preservados. A política de acesso e sua apresentação foram alteradas conforme solicitado; o cliente criptográfico, serviço, chave pública e identidade do dispositivo permanecem os mesmos. Renovar não retoma envios automaticamente.
+- [Alterações e limitações](docs/REVISAO-INTEGRADA.md)
+- [Atualizar e recuperar](docs/ATUALIZAR-E-RECUPERAR.md)
+- [Testes e comparação de desempenho](docs/RESULTADOS-DA-REVISAO.md)
+- [Comandos de Excel](docs/COMANDOS-EXCEL-2.3.1.md)
 
-As instruções de [Origem da loja](docs/ATUALIZACAO-2.3.2-ORIGEM.md) e [validação da fila](docs/VALIDACAO-2.3.2-ORIGEM.md) continuam válidas para captura diária e compatibilidade do banco. Um resultado incerto permanece protegido contra reenvio, mas não bloqueia os demais itens/destinos elegíveis. O serviço de licenciamento, sua chave pública e as licenças existentes são preservados. A evidência de WhatsApp real e Windows físico continua separada dos testes automatizados e do pacote.
+**Revisão para validação:** 1.489 testes automatizados aprovados usam transporte controlado/simulado. Não há comprovação de WhatsApp real, instalação física no Windows nem estabilidade de vários dias nesta execução. Não use o pacote em produção sem validar estes pontos no seu ambiente.
 
-Atualização baseada exclusivamente no código verificado da **2.3.0**, sem módulos de vendas, caixa ou financeiro e sem nova comparação automática de ofertas equivalentes. Preserva campanhas, contatos, grupos, BUSCAS, modelos, mídias, lembretes, usuários, permissões, responsáveis, configurações e credenciais locais.
+A integração Baileys é **não oficial**. Os dados, perfil Windows, identidade de atualização, licenciamento e recursos existentes foram preservados. A interface oculta o versionamento; o versionamento técnico continua nos metadados para compatibilidade.
 
-A **2.3.2** integra teste gratuito de 72 horas e ativação automática mensal/anual por um serviço HTTPS com banco persistente. O primeiro registro do teste exige internet, não exige chave nem aprovação. O aplicativo verifica comprovantes assinados e a identidade protegida do dispositivo; dados do usuário permanecem preservados ao vencer. Consulte [licenciamento e recuperação](docs/LICENCIAMENTO-2.3.2.md) e [validação específica](docs/VALIDACAO-LICENCA-2.3.2.md). Chaves de distribuição e credenciais administrativas ficam fora do código-fonte e do instalador.
-
-A 2.3.1 acrescenta Excel verdadeiro de selecionados ou de todos os resultados filtrados entre páginas, envio manual de listas com prévia e comandos privados `--excel`/`--ambos`. Corrige defeitos reproduzíveis de recuperação de mensagens, diagnóstico, autorização e submissão; aceitação pela integração e entrega permanecem estados distintos.
-
-**Candidata à validação real:** testes automatizados, interface Electron e transporte controlado não comprovam recebimento no WhatsApp. O dono informou o particular de teste; ele fica fora dos arquivos públicos. Neste ambiente não há sessão da loja conectada nem Windows físico. Recebimento real, notificações, som, foco, suspensão e DPAPI nesses equipamentos continuam pendentes. Consulte [a validação desta revisão](docs/VALIDACAO-2.3.2-RECUPERACAO.md).
-
-Execute **Kenned-Code-Disparos-Setup-2.3.2-Recuperacao-x64.exe**. O runtime está incluído; o uso diário dispensa Node.js e terminal. Leia antes [atualização e recuperação desta revisão](docs/ATUALIZACAO-2.3.2-RECUPERACAO.md), que orienta a cópia privada integral do perfil existente. Comandos e limites estão em [Excel pelo WhatsApp](docs/COMANDOS-EXCEL-2.3.1.md). O instalador não tem certificado de assinatura de código.
+O vencimento confirmado deixa somente Licença e contato explícito com o desenvolvedor disponíveis, sem apagar dados. Renovar não retoma campanhas automaticamente. Uma instalação nova inicia em simulação identificada; uma atualização conserva o modo e os dados existentes.
 
 ## Primeiros passos
 
@@ -111,7 +108,3 @@ Para desenvolver/recompilar: **Node.js 24+** e npm; execute `npm ci`, `npm test`
 Consulte [VALIDACAO-2.3.0.md](docs/VALIDACAO-2.3.0.md), [as correções 2.3.0](docs/CORRECOES-2.3.0.md), [as correções 2.2.0](docs/CORRECOES-2.2.0.md) e [as alterações da versão 2](docs/ALTERACOES-2.0.0.md). Nenhuma conta real foi conectada nem houve teste em Windows físico neste ambiente. A validação de recebimento de buscas, alertas e lembretes no WhatsApp real está pendente e deve usar somente destinatários de teste autorizados, sem clientes ou grupos de produção.
 
 Licença do aplicativo: MIT. Dependências conservam suas próprias licenças. As notas de [1.0.1](docs/CORRECOES-1.0.1.md) e [1.0.2](docs/DISTRIBUICAO-1.0.2.md) permanecem como histórico das versões anteriores.
-
-## Código e versões
-
-Consulte [VERSOES.md](VERSOES.md) para os releases e instaladores. A R10 aguarda homologação com WhatsApp real e Windows físico. O código independente da Automação Comunidade 1.0.1 está em [automacao-comunidade](automacao-comunidade/); os aplicativos não compartilham sessão ou banco. Os arquivos do Drive mantêm suas permissões existentes.

@@ -108,11 +108,11 @@ class SourceCampaignService extends EventEmitter {
     for (const [controller, record] of this.controllerRecords) {
       if (record.mode !== mode) continue;
       const publication = record.publicationId && this.store.getSourcePublication(record.publicationId);
-      if (record.campaignId !== campaignId && publication?.campaignId !== campaignId) continue;
+      if (record.campaignId !== campaignId && (publication?.campaignId||publication?.purgedCampaignId) !== campaignId) continue;
       if (!controller.signal.aborted) { controller.abort(); aborted++; }
     }
     for (const [id, entry] of this.queue) {
-      if (entry.mode !== mode || this.store.getSourcePublication(id)?.campaignId !== campaignId) continue;
+      if (entry.mode !== mode || ![this.store.getSourcePublication(id)?.campaignId,this.store.getSourcePublication(id)?.purgedCampaignId].includes(campaignId)) continue;
       this.queue.delete(id); queued++;
     }
     // Call after the persistent deletion transaction. Only this campaign's

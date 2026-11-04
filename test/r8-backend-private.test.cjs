@@ -1,3 +1,4 @@
+const controlledReadiness=require('./fixtures/wa-readiness.cjs');
 'use strict';
 
 // Real backend/SQLite/authorization/scheduler/controllers and WhatsAppAdapter.
@@ -56,10 +57,10 @@ async function fixture(t) {
   };
   WhatsAppAdapter.prototype.connect = async function (...args) {
     adapter = this;
-    this.runtimePlatform = 'win32'; this.loadLibrary = async () => library;
+    this.runtimePlatform = 'win32'; this.loadLibrary = async () => controlledReadiness(library);
     this.ackTimeoutMs = 100; this.controlTimeoutMs = 2000;
     const result = await originalConnect.apply(this, args);
-    socket.ev.emit('connection.update', { connection: 'open' });
+    socket.ev.emit('connection.update', { connection: 'open' }); await new Promise(resolve=>setImmediate(resolve));
     return result;
   };
   const protection = { isEncryptionAvailable: () => true, encryptString: text => Buffer.from(text), decryptString: bytes => bytes.toString() };

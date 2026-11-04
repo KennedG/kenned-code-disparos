@@ -1,3 +1,4 @@
+const controlledReadiness=require('./fixtures/wa-readiness.cjs');
 'use strict';
 
 // Independent integration regressions: actual SQLite store, parser, service
@@ -43,10 +44,10 @@ async function fixture(t, { auto = true } = {}) {
         submissions.push({ target, content, options }); if (acknowledge(target)) queueMicrotask(() => socket.ws.emit('CB:ack,class:message', { attrs: { id: options.messageId } }));
         return { status: 1, key: { id: options.messageId } };
       } }; return socket; } };
-  const adapter = new WhatsAppAdapter({ store, credentialsDir: path.join(dir, 'credentials'), runtimePlatform: 'win32', loadLibrary: async () => library,
+  const adapter = new WhatsAppAdapter({ store, credentialsDir: path.join(dir, 'credentials'), runtimePlatform: 'win32', loadLibrary: async () => controlledReadiness(library),
     safeStorage: { isEncryptionAvailable: () => true, encryptString: value => Buffer.from(value), decryptString: bytes => bytes.toString() },
     controlTimeoutMs: 100, submissionTimeoutMs: 25, ackTimeoutMs: 15 });
-  await adapter.connect(); socket.ev.emit('connection.update', { connection: 'open' });
+  await adapter.connect(); socket.ev.emit('connection.update', { connection: 'open' }); await new Promise(resolve=>setImmediate(resolve));
   const service = new OpportunityService({ store, adapter, now: () => now, assertCanOperate: () => canOperate, assertCanCapture: () => true,
     assertOwnerPermissions: () => canOperate, onLocalAlert: value => localAlerts.push(value), sleep: async () => {} });
   service.saveConfig({ enabled: true, mode: auto ? 'automatic' : 'evaluation', monitoredGroupIds: [GROUP, OTHER], campaignIds: [campaign.id], sound: { burstSeconds: 1 } }, 'owner');
