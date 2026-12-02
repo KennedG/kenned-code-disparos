@@ -233,7 +233,7 @@ test('normal group offers and private chatter do not flood diagnostics, configur
   f.adapter.configureSearchCapture({ enabled: true, commandPrefix: '!oferta' });
   f.emit(message('normal-group-offer', 'iPhone 15 128GB R$ 3.000', { key: { remoteJid: '120011111@g.us', participant: `${OWNER}@s.whatsapp.net` } }));
   f.emit(message('normal-private-message', 'Olá, gostaria de conhecer a loja.'));
-  assert.equal(f.diagnostics.length, 0);
+  assert.equal(f.diagnostics.filter(row=>!String(row.stage).startsWith('connection.')).length, 0);
   f.emit(message('configured-prefix', '!OFERTA\tiPhone 15 Pro Max 256GB'));
   const received = f.diagnostics.find(row => row.messageId === 'configured-prefix' && row.stage === 'transport.received');
   const identified = f.diagnostics.find(row => row.messageId === 'configured-prefix' && row.stage === 'transport.identity');

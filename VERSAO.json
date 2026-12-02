@@ -1,12 +1,12 @@
 {
-  "tag": "integracao-comunidade-r13",
+  "tag": "v2.3.2-qr-r14",
   "installer": "Kenned-Code-Disparos-Setup-x64.exe",
-  "installerSha256": "2a0ecb0595ae111fd5bf6381201a72e425f24b5ee76dec17ea9c2f94877b55b6",
-  "asarSha256": "4a2bff2d53dadebe3fdb369f81c0f736380837d0012ac0c8cec679ee5b31a3e1",
-  "packagedSourceFilesAudited": 86,
+  "installerSha256": "c10fca0e9d9d6d1a8a84a7d084be54466d225618ed7376828789dc82e4374716",
+  "asarSha256": "1c9210579e64d165a46acd58dbac0ba064b9886b1647a8f385ef9a154ee9efa9",
+  "packagedSourceFilesAudited": 87,
   "latestRecommended": false,
-  "validationStatus": "candidate; isolated tests passed; physical Windows and real WhatsApp pending",
-  "automatedTests": 1599,
-  "automatedPassed": 1599,
-  "distribution": "local installer and complete integrated source archive; no automatic client rollout"
+  "validationStatus": "anonymous real WhatsApp QR issued; Windows installation, DPAPI and account pairing pending",
+  "automatedTests": 1609,
+  "automatedPassed": 1609,
+  "distribution": "GitHub pre-release; manual update; data profile unchanged"
 }

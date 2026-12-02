@@ -518,6 +518,17 @@ async function createAppService({dir,safeStorage,host=async()=>{throw new Error(
     importSearchHistory:async()=>searches.importHistory(assertSearchActor()),
     testSearchSimulation:async p=>testSearchSimulation(p),
     connect:async()=>{assert('connection.manage');await alerts.reconnect();if(adapter.status.state==='connected')await syncGroups(adapter);audit('connection.connect');return adapter.status;},
+    prepareNewWhatsAppQr:async()=>{
+      assertGlobal('connection.manage',['automation.control']);assertLicense('connection.newQr');
+      if(store.getStorageMode()!=='whatsapp'||typeof adapter.prepareNewQr!=='function')throw new Error('Gerar um QR Code real está disponível somente no modo WhatsApp.');
+      const answer=await host('showMessageBox',{type:'question',title:'Gerar novo QR Code',message:'Guardar a sessão atual e vincular o WhatsApp novamente?',detail:'Os envios dos dois módulos serão interrompidos. A sessão anterior será mantida em uma cópia criptografada na pasta credentials. Campanhas, contatos, mídias, histórico e licença serão preservados. As campanhas não serão retomadas automaticamente.',buttons:['Cancelar','Guardar sessão e gerar QR'],cancelId:0,defaultId:0});
+      if(answer.response!==1)return {cancelled:true};
+      assertGlobal('connection.manage',['automation.control']);assertLicense('connection.newQr');
+      await automation.stop({source:'new-whatsapp-qr',actorId:user().id,reason:'Nova vinculação do WhatsApp solicitada; confirme explicitamente a retomada após conectar.'});
+      await alerts.cancelRecoveryForPairing();const result=await adapter.prepareNewQr();
+      audit('connection.newQr',{encryptedBackupCreated:result.encryptedBackupCreated===true});await alerts.reconnect();
+      return {...result,connection:{...adapter.status},automaticResume:false};
+    },
     testConnection:async()=>{assert('connection.manage');assertLicense('connection.test');const source=adapter;const result=typeof source.testConnection==='function'?await source.testConnection({timeoutMs:15000}):{ready:source.status.state==='connected',verified:false,simulation:source.status.mode==='simulated',code:'CONNECTION_PROBE_UNSUPPORTED',detail:'Esta integração não disponibiliza uma consulta autenticada de teste.'};if(source!==adapter)throw Object.assign(new Error('A integração mudou durante o teste. Teste novamente.'),{code:'CONNECTION_CHANGED'});audit('connection.test',{ready:result.ready===true,verified:result.verified===true,code:result.code||null});return {...result,testedAt:now()};},
     disconnect:async()=>{assert('connection.manage');for(const c of store.listCampaigns())if(c.state==='active'||c.state==='paused'&&c.executionRecovery?.eligible===true)await scheduler.pause(c.id,'Conexão encerrada manualmente; retome a campanha somente após confirmação.');await adapter.disconnect({logout:true});audit('connection.disconnect');return adapter.status;},
     refreshGroups:async()=>{assert('groups.view');return syncGroups(adapter);},

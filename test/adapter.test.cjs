@@ -202,10 +202,10 @@ test('sessão cifrada corrompida permanece bloqueada até remoção explícita',
   const filename = path.join(f.dir, 'session.dpapi');
   const corrupt = Buffer.from('invalid-encrypted-session');
   await fs.writeFile(filename, corrupt);
-  await assert.rejects(f.adapter.connect(), /iniciar a integração/);
+  await assert.rejects(f.adapter.connect(), {code:'WA_SESSION_UNREADABLE'});
   assert.equal(f.adapter.status.state, 'disconnected');
   assert.deepEqual(await fs.readFile(filename), corrupt);
-  await assert.rejects(f.adapter.connect(), /iniciar a integração/);
+  await assert.rejects(f.adapter.connect(), {code:'WA_SESSION_UNREADABLE'});
   await f.adapter.disconnect({ logout: true });
   await assert.rejects(fs.access(filename), error => error.code === 'ENOENT');
   await f.adapter.connect();

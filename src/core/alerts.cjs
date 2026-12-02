@@ -784,7 +784,7 @@ class AlertService extends EventEmitter {
       await this.flush();
       return;
     }
-    if (status.state === 'connecting') { this._cancelReconnect(); this.emit('change'); return; }
+    if (status.state === 'connecting') { this._cancelReconnect(); if(status.qr)this._recordQrRequired(); this.emit('change'); return; }
     if (status.state === 'qr') { this._cancelReconnect(); this._recordQrRequired(); this.emit('change'); return; }
     if (status.reasonCode === 'manual' || status.manual) {
       this._cancelReconnect(); this.store.setSetting?.(`manualDisconnect:${this._mode()}`, true); this.activeBeforeDisconnect.clear(); this.emit('change'); return;
@@ -871,6 +871,14 @@ class AlertService extends EventEmitter {
     });
     operation=Promise.race([Promise.resolve().then(()=>source.connect({reconnect:true})),deadline]).catch(error=>{if(!this.closed&&source===this.adapter&&revision===this.adapterRevision)this.recordRecoveryStatistic('failures');throw error;}).finally(()=>{clearTimeout(timer);if(this.reconnecting===operation){this.reconnecting=null;this.recoveryAbort=null;if(!this.closed&&this.started&&source===this.adapter&&revision===this.adapterRevision&&!this._connectionReady())this._scheduleReconnect(source.status);}});
     this.reconnecting=operation;return operation;
+  }
+
+  async cancelRecoveryForPairing() {
+    this._cancelReconnect();this.adapterRevision++;
+    const previous=this.reconnecting,abort=this.recoveryAbort;
+    this.reconnecting=null;this.recoveryAbort=null;
+    abort?.(Object.assign(new Error('Recuperação anterior encerrada para preparar um novo QR Code.'),{code:'WA_NEW_PAIRING_REQUESTED'}));
+    await previous?.catch(()=>{});
   }
 
   async networkStateChanged({ online } = {}) {

@@ -1,3 +1,5 @@
+> **Correção de QR:** consulta e alternativa de protocolo verificadas, diagnóstico de conexão e recuperação com sessão criptografada preservada. Veja [como atualizar sem apagar o AppData](docs/CORRECAO-QR.md).
+
 > **Aplicativo integrado:** o Disparo agora inclui o painel Automação Comunidade, com a mesma sessão e fila coordenada. Consulte [integração, atualização e recuperação](docs/INTEGRACAO-COMUNIDADE.md). O aplicativo Automação independente deve permanecer fechado. Não há novos módulos de vendas ou financeiro.
 
 # Kenned Code Disparos

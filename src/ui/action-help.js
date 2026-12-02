@@ -21,6 +21,7 @@
     'resume-automation':'Desbloqueia as automações após sua confirmação; campanhas antigas exigem revisão.',
     'new-campaign':'Cria um rascunho de campanha. Nenhuma mensagem é enviada ao criar.',
     'edit-campaign':'Abre o conteúdo, os destinos e a programação desta campanha para edição.',
+    'new-whatsapp-qr':'Guarda a sessão criptografada atual, interrompe os envios dos dois módulos e solicita uma nova vinculação sem apagar seus cadastros ou a licença.',
     'delete-campaign':'Exclui esta campanha e as capturas e oportunidades associadas, após sua confirmação.',
     activate:'Mostra o resumo e inicia o envio da campanha após sua confirmação.',
     'confirm-activation':'Confirma os destinos e horários revisados e autoriza a campanha.',

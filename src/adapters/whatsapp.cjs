@@ -3,9 +3,10 @@
 const { EventEmitter } = require('node:events');
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { randomBytes, createHash, createHmac, timingSafeEqual } = require('node:crypto');
+const { randomBytes, randomUUID, createHash, createHmac, timingSafeEqual } = require('node:crypto');
 const { normalizePhone } = require('../core/phone.cjs');
 const { CampaignPreparation } = require('../core/campaign-preparation.cjs');
+const { resolveProtocolVersion, validProtocolVersion } = require('../core/whatsapp-protocol-version.cjs');
 
 const AUTH_FILE = 'session.dpapi';
 const ACK_TIMEOUT_MS = 20000;
@@ -106,7 +107,7 @@ class EncryptedAuthStore {
       this.data = JSON.parse(await this.safeStorage.decryptString(ciphertext), this.library.BufferJSON.reviver);
       if (!this.data?.creds || !this.data?.keys) throw new Error('invalid');
     } catch (error) {
-      if (error.code !== 'ENOENT') throw new Error('Não foi possível abrir a sessão protegida. Desconecte a conta para criar uma nova sessão.');
+      if (error.code !== 'ENOENT') throw Object.assign(new Error('Não foi possível abrir a sessão protegida. Gere um novo QR Code; a sessão anterior será preservada em uma cópia protegida.'), { code: 'WA_SESSION_UNREADABLE' });
       this.data = { creds: this.library.initAuthCreds(), keys: {} };
     }
     return {
@@ -185,7 +186,7 @@ class EncryptedAuthStore {
 }
 
 class WhatsAppAdapter extends EventEmitter {
-  constructor({ store, credentialsDir, safeStorage, ackTimeoutMs = ACK_TIMEOUT_MS, submissionTimeoutMs = SUBMISSION_TIMEOUT_MS, controlTimeoutMs = SUBMISSION_TIMEOUT_MS, loadLibrary, runtimePlatform = process.platform } = {}) {
+  constructor({ store, credentialsDir, safeStorage, ackTimeoutMs = ACK_TIMEOUT_MS, submissionTimeoutMs = SUBMISSION_TIMEOUT_MS, controlTimeoutMs = SUBMISSION_TIMEOUT_MS, loadLibrary, runtimePlatform = process.platform, protocolVersionResolver = resolveProtocolVersion } = {}) {
     super();
     this.store = store;
     this.credentialsDir = credentialsDir;
@@ -195,6 +196,10 @@ class WhatsAppAdapter extends EventEmitter {
     this.controlTimeoutMs = controlTimeoutMs;
     this.loadLibrary = loadLibrary || (() => import('@whiskeysockets/baileys'));
     this.runtimePlatform = runtimePlatform;
+    this.protocolVersionResolver = protocolVersionResolver;
+    this.preparationController = null;
+    this.connectionTraceId = null;
+    this.pairingResetPromise = null;
     this.status = { state: 'disconnected', mode: 'whatsapp', detail: 'WhatsApp desconectado. Integração Baileys não oficial.' };
     this.socket = null;
     this.library = null;
@@ -435,8 +440,12 @@ class WhatsAppAdapter extends EventEmitter {
     if (state !== 'connected') this.verifiedRecipientAliases.clear();
     const failure = ['disconnected', 'restricted'].includes(state);
     const own = this._ownAccount();
-    this.status = { state, operationalState:extras.qr?'awaiting-manual-authentication':state==='connecting'?'authenticating':state, ready: state === 'connected', mode: 'whatsapp', simulation: false, detail, ownNumber: own.phone || '', ownAccountId: own.id || '', ...(failure ? { reasonCode: state === 'restricted' ? 'restricted' : 'unexpected', at: new Date().toISOString(), manual: false, retryable: state !== 'restricted' } : {}), ...extras };
+    this.status = { state, traceId:this.connectionTraceId, operationalState:extras.qr?'awaiting-manual-authentication':state==='connecting'?'authenticating':state, ready: state === 'connected', mode: 'whatsapp', simulation: false, detail, ownNumber: own.phone || '', ownAccountId: own.id || '', ...(failure ? { reasonCode: state === 'restricted' ? 'restricted' : 'unexpected', at: new Date().toISOString(), manual: false, retryable: state !== 'restricted' } : {}), ...extras };
     this.emit('status', this.status);
+  }
+
+  _connectionDiagnostic(stage, code, description, detail = {}) {
+    this.emit('transportDiagnostic', { traceId:this.connectionTraceId, at:Date.now(), type:'connection', stage:`connection.${stage}`, code, description, level:stage==='failed'?'error':code.endsWith('FALLBACK')?'warning':'info', detail });
   }
 
   async _ensureProtection() {
@@ -462,6 +471,7 @@ class WhatsAppAdapter extends EventEmitter {
   }
 
   abortConnectionAttempt(reason = 'Conexão sem prontidão no prazo configurado.') {
+    this.preparationController?.abort();
     this.campaignPreparation.discard();
     this.connectionRequestRevision=(this.connectionRequestRevision||0)+1;
     this.generation++;this.connectPromise=null;
@@ -480,8 +490,12 @@ class WhatsAppAdapter extends EventEmitter {
     }
     await this._ensureProtection();
     if(requestRevision!==(this.connectionRequestRevision||0)||this.requestedDisconnect)return this.status;
+    this.connectionTraceId = randomUUID();
     this._status('connecting', 'Preparando a conexão não oficial com o WhatsApp…');
     const generation = ++this.generation;
+    const controller = new AbortController();this.preparationController=controller;
+    const active = () => generation===this.generation && requestRevision===(this.connectionRequestRevision||0) && !this.requestedDisconnect && !controller.signal.aborted;
+    this._connectionDiagnostic('preparing','WA_CONNECTION_PREPARING','Preparando a integração e a sessão protegida.');
     this.recipientCache.clear();
     this.verifiedRecipientAliases.clear();
     this.recipientResolutions.clear();
@@ -492,11 +506,17 @@ class WhatsAppAdapter extends EventEmitter {
     try {
       if (this.socket) this.socket.end(new Error('Reconexão solicitada.'));
       this.library ||= await this.loadLibrary();
+      if(!active())return this.status;
+      this._connectionDiagnostic('library','WA_LIBRARY_READY','Integração carregada.');
       this.logger ||= require('pino')({ level: 'silent' });
       await this.sessionResetPromise;
+      if(!active())return this.status;
       this.authStore ||= new EncryptedAuthStore({ dir: this.credentialsDir, safeStorage: this.safeStorage, library: this.library });
       await this.authStore.writeChain;
+      if(!active())return this.status;
       const auth = await this.authStore.load();
+      if(!active())return this.status;
+      this._connectionDiagnostic('session','WA_SESSION_LOADED','Sessão protegida preparada.',{previouslyRegistered:auth.creds?.registered===true});
       // Route proofs contain no credentials. Their signing key remains inside
       // the same Windows-encrypted session, allowing pending replies to survive
       // a restart without trusting a JID supplied by a renderer or HTTP caller.
@@ -514,9 +534,14 @@ class WhatsAppAdapter extends EventEmitter {
         if (this.protocolRecipientHints.size >= 1000) break;
       }
       if (generation !== this.generation || this.requestedDisconnect) return this.status;
+      const version = validProtocolVersion(this.library.DEFAULT_CONNECTION_CONFIG?.version)
+        ? await this.protocolVersionResolver({store:this.store,bundled:this.library.DEFAULT_CONNECTION_CONFIG.version,signal:controller.signal,diagnostic:(code,description,detail)=>this._connectionDiagnostic('protocol',code,description,detail)})
+        : {};
+      if(!active())return this.status;
       const makeSocket = this.library.default || this.library.makeWASocket;
       const socket = makeSocket({
         auth,
+        ...(validProtocolVersion(version.version)?{version:version.version}:{}),
         logger: this.logger,
         printQRInTerminal: false,
         syncFullHistory: false,
@@ -533,6 +558,7 @@ class WhatsAppAdapter extends EventEmitter {
         keepAliveIntervalMs: 30000
       });
       this.socket = socket;
+      this._connectionDiagnostic('socket','WA_SOCKET_CREATED','Transporte iniciado; aguardando QR Code ou autenticação da sessão.',{versionSource:version.source||'library-default',protocolVersion:version.version||null});
       this.syncNotificationsKnown=typeof socket.ev?.isBuffering==='function';
       socket.ev.on('creds.update', update => {
         if (generation !== this.generation) return;
@@ -548,8 +574,8 @@ class WhatsAppAdapter extends EventEmitter {
         });
       });
       socket.ev.on('connection.update', update => {
-        this._connectionUpdate(update, socket, generation).catch(() => {
-          if (generation === this.generation) this._status('disconnected', 'Falha ao atualizar a conexão. Tente reconectar.');
+        this._connectionUpdate(update, socket, generation).catch(error => {
+          if (generation === this.generation) {this._connectionDiagnostic('failed','WA_CONNECTION_EVENT_FAILED','Falha ao processar uma atualização da conexão.');this._status('disconnected', 'Falha ao atualizar a conexão. Tente reconectar.',{errorCode:'WA_CONNECTION_EVENT_FAILED'});}
         });
       });
       socket.ev.on('groups.update', groups => {
@@ -632,8 +658,14 @@ class WhatsAppAdapter extends EventEmitter {
       else socket.ws?.on('CB:ack,class:message', protocolAck);
       return this.status;
     } catch (error) {
-      if (generation === this.generation) this._status('disconnected', 'Não foi possível conectar. Verifique a internet, a instalação e a sessão protegida.', this._disconnectInfo(error));
-      throw definitiveError(error.message === 'A proteção de credenciais do Windows não está disponível. A conexão foi bloqueada.' ? error.message : 'Não foi possível iniciar a integração com o WhatsApp. Verifique a internet ou reconecte a conta.');
+      if(!active())return this.status;
+      const info=this._disconnectInfo(error),code=error.code==='WA_SESSION_UNREADABLE'?error.code:info.errorCode;
+      const detail=code==='WA_SESSION_UNREADABLE'?error.message:'Não foi possível iniciar a conexão. Abra os detalhes para consultar o código e a orientação.';
+      this._connectionDiagnostic('failed',code,detail);
+      this._status('disconnected',detail,{...info,errorCode:code,...(code==='WA_SESSION_UNREADABLE'?{reasonCode:'session_unreadable',retryable:false}:{})});
+      throw definitiveError(detail,false,code);
+    } finally {
+      if(this.preparationController===controller)this.preparationController=null;
     }
   }
 
@@ -643,6 +675,7 @@ class WhatsAppAdapter extends EventEmitter {
     if (update.qr) {
       const qr = await require('qrcode').toDataURL(update.qr, { errorCorrectionLevel: 'M', margin: 2, width: 300 });
       if (generation === this.generation && socket === this.socket && !this.requestedDisconnect && this.status.state !== 'connected') this._status('connecting', 'No WhatsApp, abra Aparelhos conectados e leia o QR Code. Integração não oficial.', { qr });
+      if(generation===this.generation&&socket===this.socket&&!this.requestedDisconnect&&this.status.qr)this._connectionDiagnostic('qr','WA_QR_READY','QR Code gerado e disponibilizado no aplicativo.');
     }
     if (update.connection === 'open' || update.receivedPendingNotifications === true && this.status.state !== 'connected') {
       if (socket !== this.socket || this.requestedDisconnect) return;
@@ -677,6 +710,8 @@ class WhatsAppAdapter extends EventEmitter {
     const rawCode = error?.output?.statusCode || error?.statusCode;
     const code = rawCode == null ? null : Number(rawCode);
     const info = this._disconnectInfo(error);
+    if(code===405){this.store?.setSetting?.('wa.protocolVersionCache',null);this._connectionDiagnostic('failed','WA_405','O WhatsApp recusou a versão da conexão. A próxima tentativa consultará novamente a versão do protocolo.');}
+    else this._connectionDiagnostic('failed',info.errorCode,'A conexão foi interrompida antes de concluir ou durante o uso.',{reasonCode:info.reasonCode});
     const reasons = this.library.DisconnectReason || {};
     if (this.status.state === 'restricted' || code === 403 || code === 429 || (reasons.forbidden && code === reasons.forbidden)) {
       this._status('restricted', 'O WhatsApp restringiu a conexão. Todos os envios estão pausados; respeite a restrição.', { ...info, reasonCode: 'restricted', retryable: false });
@@ -744,6 +779,9 @@ class WhatsAppAdapter extends EventEmitter {
   }
 
   async disconnect({ logout = false, reasonCode = 'manual', manual = reasonCode === 'manual' } = {}) {
+    this.preparationController?.abort();
+    this.connectionRequestRevision=(this.connectionRequestRevision||0)+1;
+    this.connectPromise=null;
     this.campaignPreparation.discard();
     this.requestedDisconnect = Boolean(manual);
     this.generation += 1;
@@ -762,6 +800,23 @@ class WhatsAppAdapter extends EventEmitter {
       } else if (this.authStore) await this.authStore.writeChain.catch(() => {});
       this._status('disconnected', logout ? (logoutFailed ? 'Sessão local removida. Remova também o aparelho nas configurações do WhatsApp.' : 'Conta desconectada e sessão local removida.') : 'WhatsApp desconectado. A sessão permanece protegida para reconexão.', { reasonCode, manual: Boolean(manual), retryable: !manual && !['restricted', 'session_expired'].includes(reasonCode) });
     }
+  }
+
+  async prepareNewQr() {
+    if(this.pairingResetPromise)return this.pairingResetPromise;
+    const operation=(async()=>{
+      await this._ensureProtection();
+      await this.disconnect({logout:false,manual:true,reasonCode:'manual'});
+      await this.sessionResetPromise;
+      await this.authStore?.writeChain;
+      let archived=false;
+      try{await fs.rename(path.join(this.credentialsDir,AUTH_FILE),path.join(this.credentialsDir,`session-before-new-qr-${Date.now()}-${randomBytes(6).toString('hex')}.dpapi`));archived=true;}
+      catch(error){if(error.code!=='ENOENT')throw Object.assign(new Error('Não foi possível guardar a sessão anterior. Confira as permissões da pasta credentials; Campanhas e licença foram preservadas; os envios continuam interrompidos.'),{code:'WA_SESSION_BACKUP_FAILED'});}
+      this.authStore=null;this.replyProofKey=null;this.contacts.clear();this.protocolRecipientHints.clear();this.recipientCache.clear();
+      this._connectionDiagnostic('session','WA_SESSION_ARCHIVED','Preparada nova vinculação; campanhas, contatos e licença preservados.',{encryptedBackupCreated:archived});
+      return {encryptedBackupCreated:archived};
+    })();
+    this.pairingResetPromise=operation;try{return await operation;}finally{if(this.pairingResetPromise===operation)this.pairingResetPromise=null;}
   }
 
   async listGroups() {

@@ -1,6 +1,6 @@
 # Histórico de versões
 
-Revisão mais recente para validação: **integração Comunidade R13**. Disparo e Automação compartilham a mesma sessão e fila coordenada; ambos mantêm painéis e dados próprios. Não substitui homologação de WhatsApp real ou Windows físico. A distribuição atual está descrita em `docs/RESULTADOS-INTEGRACAO-COMUNIDADE.md`. A escolha da versão vigente no Drive continua registrada separadamente.
+Revisão mais recente para validação: **correção de QR R14**. Corrige rejeição 405 do protocolo anterior e inclui recuperação segura da sessão. Disparo e Automação compartilham a mesma sessão e fila coordenada; ambos mantêm painéis e dados próprios. Não substitui homologação de WhatsApp real ou Windows físico. A distribuição atual está descrita em `docs/RESULTADOS-INTEGRACAO-COMUNIDADE.md`. A escolha da versão vigente no Drive continua registrada separadamente.
 
 - v1.0.0
 - v1.0.1

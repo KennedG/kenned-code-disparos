@@ -1,0 +1,12 @@
+CORREÇÃO DO QR CODE — KENNED CODE DISPAROS
+
+1. Feche o aplicativo, inclusive pela bandeja.
+2. Execute o novo instalador. Não apague a pasta Mega Disparos do AppData.
+3. Abra o aplicativo e entre em Conexão > Conectar.
+4. Se a sessão estiver ilegível ou precisar vincular novamente, clique em Gerar novo QR Code e confirme. A sessão antiga será guardada criptografada; os envios ficarão interrompidos.
+5. No celular: WhatsApp > Dispositivos conectados > Conectar um dispositivo.
+6. Depois de conectar e conferir os grupos, retome o sistema e selecione as campanhas que devem continuar.
+
+Se continuar falhando, copie o código exibido na conexão. Não envie a pasta credentials ou arquivos de licença.
+
+Conseguiu-se reproduzir a rejeição 405 com o protocolo anterior e gerar QR real com o protocolo atualizado, inclusive pelo adaptador do aplicativo. Nenhuma conta foi autenticada nem mensagem enviada. A instalação e o pareamento no seu Windows ainda precisam ser confirmados.
