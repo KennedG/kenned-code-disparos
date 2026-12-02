@@ -1,0 +1,20 @@
+KENNED CODE DISPAROS + AUTOMAÇÃO COMUNIDADE
+
+1. Feche o Disparo e a Automação Comunidade antigos, inclusive pela bandeja.
+2. Copie as pastas de dados antes de atualizar. Não apague sessões ou credenciais.
+3. Execute Kenned-Code-Disparos-Setup-x64.exe e atualize a instalação existente.
+4. Entre com seu usuário e confira a licença e a conexão na área comum.
+5. Abra Automação. Os dados da instalação anterior padrão são importados uma única vez, com as execuções pausadas para revisão.
+6. Se a pasta antiga era diferente, importe o backup .sqlite em Automação > Configurações > Importar / restaurar Automação.
+7. Selecione o grupo, atualize participantes e registre a autorização dos contatos. Revise a prévia antes de ativar.
+8. Cada painel preserva seus trabalhos. “Parar convites” afeta a Automação; “PARAR TODOS OS ENVIOS” interrompe ambos.
+
+Não execute o aplicativo Automação Comunidade independente em paralelo.
+Os convites usam a mesma conta e sessão do WhatsApp conectada no Disparo.
+O Baileys é uma integração não oficial. Participar de um grupo não equivale a autorizar convite privado.
+
+RECUPERAÇÃO
+Encerre o aplicativo integrado. Reinstale o instalador anterior e recoloque a cópia completa dos dados feita antes da atualização. O banco original da Automação não é apagado. Guarde backups de ambos os módulos.
+
+VALIDAÇÃO ANTES DE LIBERAR PARA TODOS
+Leia RESULTADOS-DA-INTEGRACAO.md. Testes isolados não equivalem a recebimento no WhatsApp. Homologue a instalação e atualização no Windows 10/11 antes da distribuição geral. Nenhum cliente recebeu mensagem de teste.
