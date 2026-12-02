@@ -1660,6 +1660,47 @@ class WhatsAppAdapter extends EventEmitter {
     return this._submitVerified(groupId, content, item.clientMessageId, beforeSubmit, traceId, { signal, timeoutMs });
   }
 
+  async listParticipants(groupId) {
+    if (typeof groupId !== 'string' || !/^\d[\d-]*@g\.us$/.test(groupId)) throw definitiveError('Selecione um grupo real.', false, 'WA_INVALID_GROUP');
+    if (!this.getConnectionReadiness().ready) throw definitiveError('Conecte o WhatsApp para consultar os participantes.', true, 'WA_CONNECTION_OFFLINE');
+    const socket = this.socket, generation = this.generation;
+    if (typeof socket.groupMetadata !== 'function') throw definitiveError('Consulta de participantes indisponível nesta integração.', false, 'WA_PARTICIPANTS_UNSUPPORTED');
+    let group;
+    try { group = await this._boundedControl(() => socket.groupMetadata(groupId)); }
+    catch (error) {
+      const code = Number(error?.output?.statusCode || error?.statusCode);
+      throw definitiveError(`Não foi possível consultar os participantes. Confira a participação da conta e a conexão${Number.isFinite(code) ? ` (código ${code})` : ''}.`, ![401, 403, 404].includes(code), [401, 403, 404].includes(code) ? 'WA_GROUP_ACCESS_DENIED' : 'WA_GROUP_METADATA_FAILED');
+    }
+    this._assertTransport(socket, generation);
+    if (group?.id !== groupId || !Array.isArray(group.participants)) throw definitiveError('Participantes não disponibilizados. Confira o acesso ao grupo.', false, 'WA_GROUP_UNAVAILABLE');
+    const own = this._ownAccount(), result = [];
+    for (const participant of group.participants) {
+      const id = accountJid(participant.id);
+      if (!id) continue;
+      const identifiers = [...new Set([id, accountJid(participant.lid), accountJid(participant.phoneNumber)].filter(Boolean))];
+      const providedPhone = phoneFromJid(participant.phoneNumber) || normalizePhone(participant.phoneNumber);
+      if (providedPhone) identifiers.push(`${providedPhone}@s.whatsapp.net`);
+      const phones = [...new Set([...identifiers.map(phoneFromJid), this.contacts.get(id)?.phoneNumber].filter(Boolean))];
+      let phone = phones[0] || null, ambiguous = phones.length > 1;
+      if (!ambiguous && id.endsWith('@lid')) {
+        try {
+          const lookup = socket.signalRepository?.lidMapping?.getPNForLID;
+          const mapped = typeof lookup === 'function' ? await this._boundedControl(() => lookup.call(socket.signalRepository.lidMapping, id), { timeoutMs: 5000 }) : null;
+          const authenticated = phoneFromJid(mapped);
+          if (authenticated && phone && authenticated !== phone) ambiguous = true;
+          else if (authenticated) { phone = authenticated; identifiers.push(`${authenticated}@s.whatsapp.net`); }
+        } catch { /* An unresolved LID remains a contact without a phone. */ }
+      }
+      this._assertTransport(socket, generation);
+      if (!ambiguous) this._rememberContacts([{ ...participant, id, ...(phone ? { phoneNumber: phone } : {}) }]);
+      const known = this.contacts.get(id);
+      result.push({ externalId: id, identifiers: [...new Set(identifiers)], phone: ambiguous ? null : phone,
+        name: participant.name || known?.name || null, displayName: participant.notify || known?.notify || null,
+        self: identifiers.includes(own.id) || !!phone && phone === own.phone, ambiguous });
+    }
+    return result;
+  }
+
   async sendPrivate(number, text, { clientMessageId, beforeSubmit, traceId, signal, timeoutMs } = {}) {
     this._assertSignal(signal);
     const digits = String(number || '');

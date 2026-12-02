@@ -751,7 +751,7 @@ class Scheduler extends EventEmitter {
     return Promise.race([transport, deadline]).finally(() => { clearTimeout(timer); parentSignal?.removeEventListener('abort', abort); });
   }
 
-  runExternalSubmission(task, { manual = false, controlOnly = false, timeoutMs, onLateResult, onLateError } = {}) {
+  runExternalSubmission(task, { manual = false, controlOnly = false, timeoutMs, onLateResult, onLateError, signal, origin = 'private', spacingMs = 0 } = {}) {
     // All private alerts and search results share this queue. Holding the
     // scheduler immediately prevents a new campaign round taking their slot.
     try{if(!controlOnly)this.licenseGuard();}catch(error){return Promise.reject(error);}
@@ -760,8 +760,17 @@ class Scheduler extends EventEmitter {
     const release = this.holdSubmissions();
     let resolve, reject;
     const result = new Promise((done, fail) => { resolve = done; reject = fail; });
-    const entry = { manual: manual === true, started: false, cancelled: false, resolve, reject, controller: new AbortController() };
+    const entry = { origin, manual: manual === true, started: false, cancelled: false, resolve, reject, controller: new AbortController() };
     this.externalPending.add(entry);
+    const abort = () => {
+      entry.controller.abort();
+      if (!entry.started) {
+        entry.cancelled = true;
+        reject(Object.assign(new Error('Tarefa cancelada antes de obter a fila compartilhada.'), { code: 'SUBMISSION_ABORTED', submitted: false, definitive: true, safeToRetry: false }));
+      }
+    };
+    signal?.addEventListener('abort', abort, { once: true });
+    if (signal?.aborted) abort();
     const operation = this.externalSubmissions.catch(() => {}).then(async () => {
       if (entry.cancelled) return;
       const releaseTurn = await this._acquireSubmissionTurn('private', entry.controller.signal);
@@ -769,6 +778,9 @@ class Scheduler extends EventEmitter {
       if (entry.cancelled) return;
       if (this.closed || this.closing) throw Object.assign(new Error('O aplicativo está encerrando; o envio permanece pendente.'), { code: 'SUBMISSION_SERVICE_CLOSED', definitive: true, submitted: false, safeToRetry: false });
       if (this.persistenceFailed || this.store.persistenceFailed) throw Object.assign(new Error('Envios externos bloqueados: processamento indisponível.'), { code: 'SUBMISSION_PERSISTENCE_FAILED', definitive: true, submitted: false, safeToRetry: false });
+      const lastSharedSubmission = Math.max(this.lastSubmissionAt || 0, this.lastExternalSubmissionAt || 0);
+      if (spacingMs > 0 && lastSharedSubmission > 0) await this._wait(Math.max(0, spacingMs - (this.now() - lastSharedSubmission)), entry.controller.signal);
+      if (entry.controller.signal.aborted) throw Object.assign(new Error('Tarefa interrompida antes da submissão.'), { code: 'SUBMISSION_ABORTED', submitted: false, safeToRetry: false });
       if(!controlOnly)this.licenseGuard();
       if (!entry.manual && this._automationStopped()) throw this._automationError();
       entry.started = true;
@@ -781,6 +793,8 @@ class Scheduler extends EventEmitter {
           if (this.persistenceFailed || this.store.persistenceFailed) throw Object.assign(new Error('Envios externos bloqueados: processamento indisponível.'), { code: 'SUBMISSION_PERSISTENCE_FAILED', definitive: true, submitted: false, safeToRetry: false });
           if (!controlOnly) this.licenseGuard();
           if (!entry.manual && this._automationStopped()) throw this._automationError();
+          this.lastExternalSubmissionAt = this.now();
+          if (spacingMs > 0) { this.lastSubmissionAt = this.now(); this.lastSubmissionGroupId = null; }
         };
         beforeSubmit();
         return task({ ...context, beforeSubmit });
@@ -790,7 +804,7 @@ class Scheduler extends EventEmitter {
     });
     this.externalSubmissions = operation.catch(() => {});
     operation.then(resolve, reject).finally(() => this.externalPending.delete(entry));
-    return result.finally(release);
+    return result.finally(() => { signal?.removeEventListener('abort', abort); release(); });
   }
 
   tick() {

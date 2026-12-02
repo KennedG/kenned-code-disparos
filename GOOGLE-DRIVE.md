@@ -1,3 +1,5 @@
+> Registro histórico da publicação anterior. A integração atual é entregue como pacote local e não alterou o Drive.
+
 # Organização no Google Drive
 
 Os originais continuam privados em [Kenned Code — Aplicativos](https://drive.google.com/drive/folders/1U_ibRswFXfG6i-ZM1yl1YNMefQlWmjoq). Esta publicação não muda as permissões do Drive.

@@ -1,6 +1,6 @@
 # Histórico de versões
 
-Revisão mais recente para validação: **v2.3.2-r12**. Não substitui homologação de WhatsApp real ou Windows físico. A escolha da versão vigente no Drive continua registrada separadamente.
+Revisão mais recente para validação: **integração Comunidade R13**. Disparo e Automação compartilham a mesma sessão e fila coordenada; ambos mantêm painéis e dados próprios. Não substitui homologação de WhatsApp real ou Windows físico. A distribuição atual está descrita em `docs/RESULTADOS-INTEGRACAO-COMUNIDADE.md`. A escolha da versão vigente no Drive continua registrada separadamente.
 
 - v1.0.0
 - v1.0.1

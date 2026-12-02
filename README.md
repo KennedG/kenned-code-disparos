@@ -1,3 +1,5 @@
+> **Aplicativo integrado:** o Disparo agora inclui o painel Automação Comunidade, com a mesma sessão e fila coordenada. Consulte [integração, atualização e recuperação](docs/INTEGRACAO-COMUNIDADE.md). O aplicativo Automação independente deve permanecer fechado. Não há novos módulos de vendas ou financeiro.
+
 # Kenned Code Disparos
 
 Revisão integrada da linha existente, sem vendas, caixa, financeiro, estoque comercial ou IA. Inclui recuperação de conexão, captura persistente de oportunidades e mensagens ainda indisponíveis, relatório diário configurável, UPTIME independente e preparo limitado de mídias durante os intervalos.

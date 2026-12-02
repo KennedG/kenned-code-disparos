@@ -1,7 +1,8 @@
 'use strict';
 window.KennedNavigation = (() => {
   const primary = [
-    ['dashboard', 'Painel', 'dashboard', 'Resumo das campanhas, conexão e vitrine'],
+    ['dashboard', 'Painel de Disparos', 'dashboard', 'Resumo das campanhas, conexão e vitrine'],
+    ['community', 'Automação', 'groups', 'Painel de convites da comunidade com a mesma conexão'],
     ['campaigns', 'Campanhas', 'campaign', 'Criar, revisar e acompanhar seus disparos'],
     ['sources', 'Origem da loja', 'image', 'Capturar fotos e legendas para as listas da loja'],
     ['buscas', 'Buscas', 'search', 'Pesquisar ofertas reais e exportar listas'],

@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const expected = ['dashboard', 'campaigns', 'sources', 'buscas', 'groups', 'settings', 'license'];
+const expected = ['dashboard', 'community', 'campaigns', 'sources', 'buscas', 'groups', 'settings', 'license'];
 
 function fixture() {
   const context = vm.createContext({ window: {} });
@@ -18,11 +18,11 @@ function fixture() {
 const buttons = html => [...html.matchAll(/<button\b[^>]*data-action="navigate"[^>]*>[\s\S]*?<\/button>/g)].map(match => match[0]);
 const ids = html => buttons(html).filter(button => button.includes('data-nav-main')).map(button => button.match(/data-id="([^"]+)"/)[1]);
 
-test('navigation renders exactly seven ordered primary entries and hides existing tools by default', () => {
+test('navigation renders eight ordered primary entries and hides existing tools by default', () => {
   const f = fixture(), html = f.render();
   assert.deepEqual(Array.from(f.nav.primary), expected); assert.deepEqual(ids(html), expected);
   assert.match(html, /id="nav-extra-tools" hidden/); assert.match(html, /data-action="toggle-more-tools" aria-expanded="false"/);
-  for (const name of ['Painel', 'Campanhas', 'Origem da loja', 'Buscas', 'Grupos', 'Configurações', 'Licença']) assert.match(html, new RegExp(`>${name}<`));
+  for (const name of ['Painel de Disparos', 'Automação', 'Campanhas', 'Origem da loja', 'Buscas', 'Grupos', 'Configurações', 'Licença']) assert.match(html, new RegExp(`>${name}<`));
 });
 
 test('expanded tools contain actual modules grouped by subject and no sales or financial modules', () => {
@@ -41,9 +41,9 @@ test('navigation permissions remove unauthorized modules and empty categories', 
   assert.doesNotMatch(html, /data-id="opportunities"|<h3>Conteúdo<\/h3>|<h3>Automação<\/h3>|<h3>Diagnóstico<\/h3>|<h3>Administração<\/h3>/);
 });
 
-test('confirmed expiry shows six locked primary entries and only enabled license without tools', () => {
+test('confirmed expiry shows seven locked primary entries and only enabled license without tools', () => {
   const html = fixture().render({ expired: true, page: 'license', moreTools: true, canPage: () => false });
-  assert.deepEqual(ids(html), expected); const all = buttons(html); assert.equal(all.length, 7);
+  assert.deepEqual(ids(html), expected); const all = buttons(html); assert.equal(all.length, 8);
   for (const button of all) {
     if (button.includes('data-id="license"')) { assert.doesNotMatch(button, /\bdisabled\b|data-license-locked/); assert.match(button, /aria-current="page"/); }
     else { assert.match(button, /data-license-locked/); assert.match(button, / disabled aria-disabled="true"/); assert.match(button, /<svg[^>]*><rect[^>]*\/><path/); }

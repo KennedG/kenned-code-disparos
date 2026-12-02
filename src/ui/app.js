@@ -9,6 +9,7 @@
   const uid = () => crypto.randomUUID();
   const fmt = value => value ? new Date(value).toLocaleString('pt-BR', {day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}) : '—';
   const computerDateTime = value => {if(!value)return '';const d=new Date(value);if(!Number.isFinite(d.getTime()))return '';const pad=n=>String(n).padStart(2,'0');return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;};
+  let communityUI;
   const recoveryUI = window.KennedRecoveryUI;
   const short = value => String(value || '').slice(0, 8);
   const names = {pending:'Aguardando',accepted:'Aceito pela integração',delivered:'Entrega confirmada',read:'Leitura confirmada',draft:'Rascunho',active:'Ativa',paused:'Pausada',stopped:'Encerrada',confirmed:'Aceito pela integração',failed:'Falha confirmada',uncertain:'Resultado incerto',queued:'Aguardando',sending:'Enviando',cancelled:'Cancelado',connected:'Conectado',connecting:'Conectando',disconnected:'Desconectado',restricted:'Restrição'};
@@ -97,7 +98,7 @@
         state.history=null;state.diagnostics=null;state.contacts=[];state.recipients=[];state.alerts=null;state.audit=null;clearTimeout(state.searchTimer);
         buscasUI.reset();libraryUI?.reset();remindersUI?.reset();contactIntakeUI?.reset();sourceUI?.reset();opportunityUI?.reset();operationsUI?.reset();dailyReportsUI?.reset();vitrineUI?.reset();closeModal();
       }
-      state.data = snapshot;
+      state.data = snapshot;communityUI?.sync(snapshot);
       vitrineUI?.sync(snapshot);
       if(licenseOnly())lockLicenseView();
       state.contacts = Array.isArray(snapshot.contacts) ? snapshot.contacts : [];
@@ -153,13 +154,14 @@
     if(licenseOnly()){lockLicenseView();$('.app-shell').hidden=false;$('#auth-root').hidden=true;$('#auth-root').replaceChildren();}
     else{state.licenseLocked=false;if(renderAuth()){licenseUI?.updateChrome();return;}}
     if (!canPage(state.page)) state.page=licenseOnly()?'license':'dashboard';
+    if(state.page!=='community')communityUI?.reset();
     updateSidebar();
     $('#navigation').innerHTML = window.KennedNavigation.render({canPage,page:state.page,expired:licenseOnly(),moreTools:state.moreTools,libraryTab:libraryUI?.getTab?.()||state.libraryTab,icons,campaignCount:campaigns().length});
     const conn = d.connection || {state:'disconnected'};
     $('#connection-pill').innerHTML = `<span class="status-dot ${e(conn.state)}"></span>${e(names[conn.state] || conn.state)}${d.storageError?' · Envios bloqueados: armazenamento':''}${d.maintenance?' · Atualizando dados…':''} <span class="muted">· ${currentMode()==='simulated'?'Simulação local':'WhatsApp · não oficial'}</span>${conn.ownNumber?` <span class="muted">· Conta: ${e(conn.ownNumber)}</span>`:''}`;
     $('#simulation-banner').hidden=currentMode()!=='simulated';
     const stopped=d.automation?.stopped===true;$('#automation-banner').hidden=!stopped;
-    $('#automation-banner').innerHTML=stopped?`<div><strong>ENVIOS AUTOMÁTICOS INTERROMPIDOS</strong><small>Campanhas, buscas com entrega, alertas, lembretes e oportunidades não entram em novas filas até uma retomada explícita.</small></div>${button('resume-automation','Retomar sistema','small primary')}`:'';
+    $('#automation-banner').innerHTML=stopped?`<div><strong>ENVIOS AUTOMÁTICOS INTERROMPIDOS</strong><small>Campanhas, convites da comunidade, buscas com entrega, alertas, lembretes e oportunidades não entram em novas filas até uma retomada explícita.</small></div>${button('resume-automation','Retomar sistema','small primary')}`:'';
     $('#user-bar').innerHTML = licenseOnly()?'':`<button class="account-button" data-action="account"><span class="user-avatar">${e((auth().user?.name||'U').slice(0,1).toUpperCase())}</span><span>${e(auth().user?.name||'Usuário')}<small>${e(auth().user?.roleName||'')}</small></span></button>${button('logout','Sair','small ghost')}`;
     $('.topbar [data-action="stop-all"]').disabled=licenseOnly()||!can('automation.control');
     renderConnectionBanner();
@@ -167,7 +169,8 @@
     $('#theme-toggle').disabled=!can('settings.edit');
     $('#theme-toggle').innerHTML = icon(document.body.dataset.theme==='dark'?'sun':'moon');
     if($('#version')){$('#version').textContent='';$('#version').hidden=true;}
-    const renderers = {dashboard:renderDashboard,campaigns:renderCampaigns,sources:()=>sourceUI.render(),opportunities:()=>opportunityUI.render(),uptime:()=>operationsUI.renderUptime(),dailyReports:()=>dailyReportsUI.render(),buscas:()=>buscasUI.render()+operationsUI.renderMessages(),groups:renderGroups,library:()=>libraryUI.render(),reminders:()=>remindersUI.render(),history:renderHistory,settings:renderSettings,reports:renderReports,diagnostics:renderDiagnostics,users:renderUsers,contacts:renderContacts,alerts:renderAlerts,license:()=>licenseUI.renderPage()};
+    const renderers = {community:()=>communityUI.render(),dashboard:renderDashboard,campaigns:renderCampaigns,sources:()=>sourceUI.render(),opportunities:()=>opportunityUI.render(),uptime:()=>operationsUI.renderUptime(),dailyReports:()=>dailyReportsUI.render(),buscas:()=>buscasUI.render()+operationsUI.renderMessages(),groups:renderGroups,library:()=>libraryUI.render(),reminders:()=>remindersUI.render(),history:renderHistory,settings:renderSettings,reports:renderReports,diagnostics:renderDiagnostics,users:renderUsers,contacts:renderContacts,alerts:renderAlerts,license:()=>licenseUI.renderPage()};
+    if (state.page==='community' && communityUI?.shouldPreserveDOM())return;
     if (!force && state.page==='settings' && $('#settings-form') && (state.settingsDirty || $('#settings-form').contains(document.activeElement))) return;
     if(!force&&state.page==='dailyReports'&&dailyReportsUI?.shouldPreserveDOM())return;
     if(!force&&state.page==='uptime'&&operationsUI.shouldPreserveDOM())return;
@@ -256,7 +259,7 @@
   const actionPermissions = {'new-campaign':'campaign.create','edit-campaign':'campaign.edit','save-campaign':'campaign.edit','confirm-save':'campaign.edit','duplicate':'campaign.create','delete-campaign':'campaign.delete','activate':'campaign.start','resume':'campaign.start','send-now':'campaign.start','confirm-activation':'campaign.start','pause':'campaign.pause','stop-all':'automation.control','resume-automation':'automation.control','refresh-groups':'groups.view','import-media':'media.create','import-editor-media':'media.create','save-template':'media.create','delete-template':'media.delete','connection':'connection.view','test-connection':'connection.manage','silence-alert':'notifications.view','incident-details':'diagnostics.view','connect':'connection.manage','disconnect':'connection.manage','backup':'settings.edit','restore':'settings.edit','open-data':'settings.edit','toggle-theme':'settings.edit','clear-history':'history.clear','export-history':'history.export','export-diagnostics':'diagnostics.export','export-reports':'reports.export','new-user':'users.create','edit-user':'users.edit','delete-user':'users.delete','reset-user':'users.edit','new-role':'users.roles','edit-role':'users.roles','delete-role':'users.roles','new-contact':'contacts.create','edit-contact':'contacts.edit','delete-contact':'contacts.delete','new-recipient':'notifications.manage','edit-recipient':'notifications.manage','delete-recipient':'notifications.manage','save-recipient':'notifications.manage','test-recipient':'notifications.manage','test-alert':'notifications.manage','retry-alert':'notifications.manage','import-audio':'settings.edit','test-sound':'settings.edit','confirm-job':'campaign.edit','discard-job':'campaign.edit','source-monitor':'campaign.view','confirm-alert':'notifications.manage','discard-alert':'notifications.manage','save-user':'users.edit','save-role':'users.roles'};
   Object.assign(actionPermissions,{'view-trace':'diagnostics.view','copy-trace':'diagnostics.view','copy-diagnostic':'diagnostics.view'});
   const canAction = action => !actionPermissions[action] || can(actionPermissions[action]) || (action==='save-campaign'&&state.draft&&!campaign(state.draft.id)&&can('campaign.create')) || (action==='save-user'&&!state.modal?.userId&&can('users.create'));
-  const canPage = page => licenseOnly()?page==='license':({dashboard:()=>true,license:()=>true,campaigns:()=>can('campaign.view'),sources:()=>can('campaign.view'),opportunities:()=>can('opportunity.view')&&(auth().user?.isOwner||auth().campaignScope==='all'),reminders:()=>can('reminder.view'),buscas:()=>can('search.view')&&(data()?.buscas?.authorized===true||auth().user?.isOwner),groups:()=>can('groups.view'),library:()=>can('media.view'),contacts:()=>can('contacts.view'),history:()=>can('history.view'),reports:()=>can('reports.view'),diagnostics:()=>can('diagnostics.view'),alerts:()=>can('notifications.view'),users:()=>can('users.view'),dailyReports:()=>can('diagnostics.view')&&can('notifications.view')&&(auth().user?.isOwner||auth().campaignScope==='all'),uptime:()=>can('diagnostics.view')&&can('notifications.view')&&(auth().user?.isOwner||auth().campaignScope==='all'),settings:()=>can('settings.view')})[page]?.() || false;
+  const canPage = page => licenseOnly()?page==='license':({community:()=>can('campaign.view')&&can('contacts.view')&&can('groups.view')&&can('connection.view')&&(auth().user?.isOwner||auth().campaignScope==='all'),dashboard:()=>true,license:()=>true,campaigns:()=>can('campaign.view'),sources:()=>can('campaign.view'),opportunities:()=>can('opportunity.view')&&(auth().user?.isOwner||auth().campaignScope==='all'),reminders:()=>can('reminder.view'),buscas:()=>can('search.view')&&(data()?.buscas?.authorized===true||auth().user?.isOwner),groups:()=>can('groups.view'),library:()=>can('media.view'),contacts:()=>can('contacts.view'),history:()=>can('history.view'),reports:()=>can('reports.view'),diagnostics:()=>can('diagnostics.view'),alerts:()=>can('notifications.view'),users:()=>can('users.view'),dailyReports:()=>can('diagnostics.view')&&can('notifications.view')&&(auth().user?.isOwner||auth().campaignScope==='all'),uptime:()=>can('diagnostics.view')&&can('notifications.view')&&(auth().user?.isOwner||auth().campaignScope==='all'),settings:()=>can('settings.view')})[page]?.() || false;
   const field = (label,name,value='',type='text',extra='') => `<div class="field"><label for="field-${e(name)}">${e(label)}</label><input id="field-${e(name)}" name="${e(name)}" type="${e(type)}" value="${e(value)}" ${extra}></div>`;
   const panel = (title,body,action='') => `<div class="panel"><div class="panel-header"><h2>${e(title)}</h2>${action}</div><div class="panel-body">${body}</div></div>`;
   const authFields = setup => `${setup?field('Seu nome','name','','text','required maxlength="140"'):''}${field('Nome de usuário','username','','text','required autocomplete="username" maxlength="80"')}${field('Senha','password','','password',`required autocomplete="${setup?'new-password':'current-password'}" ${setup?'minlength="12"':''}`)}${setup?`${field('Confirme a senha','confirmPassword','','password','required minlength="12" autocomplete="new-password"')}${field('WhatsApp para alertas (país + DDD, opcional)','phone','','tel','placeholder="5511999999999"')}<div class="info-note">Cadastre o dono deste computador. Depois, somente usuários autorizados poderão criar novos acessos. Use uma senha de pelo menos 12 caracteres.</div>`:''}`;
@@ -712,6 +715,7 @@
       case 'test-sound': await call('testSound',{sound:collectSound()});toast('Teste de som solicitado com o volume selecionado.');break;
 
       case 'navigate':
+        if(state.page==='community'&&id!=='community'&&communityUI?.hasUnsaved()&&!confirm('Sair da Automação e descartar campos não salvos?'))break;
         if(!canPage(id))throw new Error(licenseOnly()?'Ative ou renove a licença para abrir esta tela.':'Seu perfil não permite acessar esta tela.');
         if(state.settingsDirty && state.page==='settings' && id!=='settings' && !confirm('Sair de Configurações e descartar alterações não salvas?'))break;
         if(state.page==='dailyReports'&&id!=='dailyReports'&&dailyReportsUI.hasUnsaved()){if(!confirm('Sair e descartar as alterações do relatório diário?'))break;dailyReportsUI.reset();}
@@ -722,7 +726,7 @@
         state.settingsDirty=false;state.page=id;state.search='';state.filter='all';state.pageOffset=0;state.pageFilters=id==='history'?{categories:['sends']}:{};render();await loadPageData();if(id==='library'&&el.dataset.libraryTab)await libraryUI.onAction('library-tab',{dataset:{id:el.dataset.libraryTab}});break;
       case 'toggle-theme': {const theme=document.body.dataset.theme==='dark'?'light':'dark';await perform('saveSettings',{settings:{theme}});if(state.settingsDirty&&$('#settings-form'))$('#settings-form').elements.theme.value=theme;break;}
       case 'window-minimize': await call('windowMinimize');break;
-      case 'stop-all': {const report=await perform('stopAll');const count=x=>typeof x==='number'?x:number(x?.cancelled||x?.campaigns||x?.paused,0);toast(`Automações interrompidas. Campanhas: ${count(report.campaigns)}; respostas: ${count(report.search)}; alertas: ${count(report.alerts)}; lembretes: ${count(report.reminders)}; oportunidades: ${count(report.opportunities)}. Novas entradas bloqueadas até Retomar sistema.${report.inFlight?' '+report.inFlight+' envio(s) já em andamento podem concluir.':''}`);break;}
+      case 'stop-all': {const report=await perform('stopAll');const count=x=>typeof x==='number'?x:number(x?.cancelled||x?.campaigns||x?.paused,0);toast(`Automações interrompidas. Campanhas: ${count(report.campaigns)}; convites: ${count(report.community)}; respostas: ${count(report.search)}; alertas: ${count(report.alerts)}; lembretes: ${count(report.reminders)}; oportunidades: ${count(report.opportunities)}. Novas entradas bloqueadas até Retomar sistema.${report.inFlight?' '+report.inFlight+' envio(s) já em andamento podem concluir.':''}`);break;}
       case 'resume-automation':if(confirm('Retomar o sistema? Revise e reative somente as campanhas e os lembretes que deseja usar.'))await perform('resumeAutomation',undefined,'Sistema desbloqueado. Reative as campanhas e os lembretes que deseja retomar.');break;
       case 'connection': state.modal={kind:'connection',previousFocus:document.activeElement};renderConnectionModal();break;
       case 'connect': await perform('connect');renderConnectionModal();break;
@@ -952,8 +956,9 @@
     }
   });
 
-  $('.brand').addEventListener('click',event=>{event.preventDefault();if(licenseOnly()){state.page='license';render(true);return;}if((state.settingsDirty||buscasUI.hasUnsaved()||sourceUI.hasUnsaved()||opportunityUI.hasUnsaved()||operationsUI.hasUnsaved())&&!confirm('Sair e descartar alterações não salvas?'))return;state.settingsDirty=false;buscasUI.reset();sourceUI.reset();opportunityUI.reset();state.page='dashboard';state.search='';state.filter='all';render();});
+  $('.brand').addEventListener('click',event=>{event.preventDefault();if(licenseOnly()){state.page='license';render(true);return;}if((state.settingsDirty||communityUI?.hasUnsaved()||buscasUI.hasUnsaved()||sourceUI.hasUnsaved()||opportunityUI.hasUnsaved()||operationsUI.hasUnsaved())&&!confirm('Sair e descartar alterações não salvas?'))return;state.settingsDirty=false;buscasUI.reset();sourceUI.reset();opportunityUI.reset();state.page='dashboard';state.search='';state.filter='all';render();});
   const moduleContext={call,toast,data,auth,can,groups,icon,showModal,closeModal,render,refresh,modalKind:()=>state.modal?.kind||null};
+  communityUI=window.KennedCommunityPanel?.create({...moduleContext,navigate:page=>{if(communityUI?.hasUnsaved()&&!confirm('Abrir configurações comuns e descartar campos não salvos?'))return;state.page=page;render(true);}});
   opportunityUI=window.KennedOpportunitiesUI.create(moduleContext);
   vitrineUI=window.MegaVitrine?.create({...moduleContext,mediaUrl:id=>mediaItem(id)?.previewUrl||`mega-media://asset/${encodeURIComponent(id)}`});
   operationsUI=window.KennedOperationsUI.create(moduleContext);
@@ -963,7 +968,7 @@
   buscasUI=window.MegaBuscasUI.create(moduleContext);
   libraryUI=window.KennedLibraryUI.create({...moduleContext,useTemplate:template=>{if(!can('campaign.create'))throw new Error('Sem permissão para criar campanhas.');editCampaign(undefined,template);}});
   remindersUI=window.KennedRemindersUI.create(moduleContext);contactIntakeUI=window.KennedContactIntakeUI.create(moduleContext);
-  licenseUI=window.KennedLicenseUI.create({...moduleContext,navigate:page=>{if((state.settingsDirty||buscasUI.hasUnsaved()||sourceUI.hasUnsaved()||opportunityUI.hasUnsaved()||operationsUI.hasUnsaved())&&!confirm('Abrir Licença e descartar alterações não salvas?'))return;state.settingsDirty=false;state.page=page;render(true);}});
+  licenseUI=window.KennedLicenseUI.create({...moduleContext,navigate:page=>{if((state.settingsDirty||communityUI?.hasUnsaved()||buscasUI.hasUnsaved()||sourceUI.hasUnsaved()||opportunityUI.hasUnsaved()||operationsUI.hasUnsaved())&&!confirm('Abrir Licença e descartar alterações não salvas?'))return;state.settingsDirty=false;state.page=page;render(true);}});
   if(window.mega?.onUpdate)window.mega.onUpdate(snapshot=>refresh(snapshot));
   const computerClockTimer=setInterval(()=>{if(!licenseOnly()&&!document.hidden)recoveryUI.updateClock(document);},1000);
   window.addEventListener('pagehide',()=>clearInterval(computerClockTimer),{once:true});

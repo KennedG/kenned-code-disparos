@@ -27,7 +27,7 @@ Var LegacyExecutableOwned
 !define MUI_FINISHPAGE_RUN "$INSTDIR\Kenned Code Disparos.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "Abrir Kenned Code Disparos"
 !define MUI_WELCOMEPAGE_TITLE "Sua rotina mais organizada"
-!define MUI_WELCOMEPAGE_TEXT "Instale o Kenned Code Disparos para organizar campanhas, buscas e oportunidades.$\r$\n$\r$\nAntes de continuar, encerre o aplicativo, inclusive pela bandeja. Nas atualizações, seus dados e configurações locais serão preservados.$\r$\n$\r$\nA conexão e os envios dependem de internet e de uma sessão válida do WhatsApp."
+!define MUI_WELCOMEPAGE_TEXT "Instale o Kenned Code Disparos para organizar disparos, convites da comunidade, buscas e oportunidades.$\r$\n$\r$\nAntes de continuar, encerre o Disparo e a Automação Comunidade anterior, inclusive pela bandeja. Nas atualizações, seus dados e configurações locais serão preservados.$\r$\n$\r$\nA conexão e os envios dependem de internet e de uma sessão válida do WhatsApp."
 !define MUI_FINISHPAGE_TITLE "Tudo pronto para começar"
 !define MUI_FINISHPAGE_TEXT "O Kenned Code Disparos foi instalado.$\r$\n$\r$\nAbra o aplicativo e confira sua conexão e suas configurações antes de iniciar envios."
 !insertmacro MUI_PAGE_WELCOME
@@ -69,9 +69,12 @@ Function EnsureAppClosed
   StrCmp $0 0 checkLegacy runningPrompt
   checkLegacy:
   FindWindow $0 "Chrome_WidgetWin_1" "Mega Disparos"
+  StrCmp $0 0 checkCommunity runningPrompt
+  checkCommunity:
+  FindWindow $0 "Chrome_WidgetWin_1" "Automação Comunidade"
   StrCmp $0 0 appClosed
   runningPrompt:
-  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "O Kenned Code Disparos ainda está aberto, inclusive na bandeja. Encerre-o pelo menu da bandeja antes de instalar ou atualizar." IDRETRY checkRunning
+  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "O Disparo ou a Automação Comunidade ainda está aberto, inclusive na bandeja. Encerre-o pelo menu da bandeja antes de instalar ou atualizar." IDRETRY checkRunning
   Abort
   appClosed:
 FunctionEnd

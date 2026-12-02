@@ -133,6 +133,13 @@ class SimulatedAdapter extends EventEmitter {
     return result;
   }
 
+  async listParticipants(groupId) {
+    if (this.status.state !== 'connected') throw Object.assign(new Error('Simulação desconectada.'), { code: 'SIMULATION_OFFLINE' });
+    const groups = await this.listGroups();
+    if (!groups.some(group => group.id === groupId)) throw Object.assign(new Error('Grupo de simulação não encontrado.'), { code: 'SIMULATION_GROUP_NOT_FOUND' });
+    return [1, 2, 3].map(i => ({ externalId: `551190000000${i}@s.whatsapp.net`, identifiers: [`551190000000${i}@s.whatsapp.net`], phone: `551190000000${i}`, name: `Participante fictício ${i}`, simulation: true }));
+  }
+
   async sendPrivate(number, text, { clientMessageId,beforeSubmit } = {}) {
     if (!/^[1-9]\d{9,14}$/.test(String(number || ''))) throw Object.assign(new Error('Telefone privado inválido. Use código do país e DDD.'), { safeToRetry: false });
     if (typeof text !== 'string' || !text.trim() || text.length > 16000) throw Object.assign(new Error('Alerta privado inválido.'), { safeToRetry: false });

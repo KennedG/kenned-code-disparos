@@ -1,12 +1,12 @@
 {
-  "tag": "v2.3.2-r12",
+  "tag": "integracao-comunidade-r13",
   "installer": "Kenned-Code-Disparos-Setup-x64.exe",
-  "installerSha256": "e07a66806f723b099b90d666b7855c93feb93be3ddc8da4937121274a1cbb655",
-  "asarSha256": "7e001b5fba0ec79a64ade8566942261aee563d4d72a3413e78740effc1c093d5",
-  "packagedSourceFilesAudited": 135,
+  "installerSha256": "2a0ecb0595ae111fd5bf6381201a72e425f24b5ee76dec17ea9c2f94877b55b6",
+  "asarSha256": "4a2bff2d53dadebe3fdb369f81c0f736380837d0012ac0c8cec679ee5b31a3e1",
+  "packagedSourceFilesAudited": 86,
   "latestRecommended": false,
-  "validationStatus": "candidate; real WhatsApp and physical Windows pending",
-  "automatedTests": 1490,
-  "automatedPassed": 1490,
-  "distribution": "repository downloads directory; Drive quota and release asset API blocked"
+  "validationStatus": "candidate; isolated tests passed; physical Windows and real WhatsApp pending",
+  "automatedTests": 1599,
+  "automatedPassed": 1599,
+  "distribution": "local installer and complete integrated source archive; no automatic client rollout"
 }

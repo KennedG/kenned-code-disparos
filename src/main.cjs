@@ -119,6 +119,8 @@ async function nativeHost(action,payload={}){
     case 'encryptionAvailable':return safeStorage.isEncryptionAvailable();
     case 'encryptString':if(!safeStorage.isEncryptionAvailable())throw new Error('Proteção do Windows indisponível.');return safeStorage.encryptString(String(payload.value));
     case 'decryptString':if(!safeStorage.isEncryptionAvailable())throw new Error('Proteção do Windows indisponível.');return safeStorage.decryptString(Buffer.from(payload.value));
+    case 'legacyCommunityPath':return path.join(app.getPath('appData'),'Automação Comunidade','automacao-comunidade.sqlite');
+    case 'disableLegacyCommunityStartup':if(process.platform!=='win32')return {supported:false};app.setLoginItemSettings({name:'Automação Comunidade',openAtLogin:false});return {supported:true,disabled:true};
     case 'showOpenDialog':return dialog.showOpenDialog(win,payload);
     case 'showSaveDialog':return dialog.showSaveDialog(win,payload);
     case 'showMessageBox':return dialog.showMessageBox(win,payload);
