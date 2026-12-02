@@ -445,7 +445,7 @@ class WhatsAppAdapter extends EventEmitter {
   }
 
   _connectionDiagnostic(stage, code, description, detail = {}) {
-    this.emit('transportDiagnostic', { traceId:this.connectionTraceId, at:Date.now(), type:'connection', stage:`connection.${stage}`, code, description, level:stage==='failed'?'error':code.endsWith('FALLBACK')?'warning':'info', detail });
+    this.emit('transportDiagnostic', { traceId:this.connectionTraceId, at:Date.now(), type:'connection', stage:`connection.${stage}`, code, description, level:stage==='failed'?'error':code.endsWith('FALLBACK')||code==='WA_HEALTH_CHECK_FAILED'?'warning':'info', detail });
   }
 
   async _ensureProtection() {
@@ -670,7 +670,7 @@ class WhatsAppAdapter extends EventEmitter {
   }
 
   async _connectionUpdate(update, socket, generation) {
-    if (generation !== this.generation) return;
+    if (generation !== this.generation || socket !== this.socket) return;
     if(typeof update.receivedPendingNotifications==='boolean'){this.syncNotificationsKnown=true;this.pendingNotificationsReceived=update.receivedPendingNotifications;}
     if (update.qr) {
       const qr = await require('qrcode').toDataURL(update.qr, { errorCorrectionLevel: 'M', margin: 2, width: 300 });
@@ -699,6 +699,8 @@ class WhatsAppAdapter extends EventEmitter {
       if(!this.initialSyncVerified){this._status('connecting','Aguardando confirmação da sincronização.',{operationalState:'synchronizing',ready:false,errorCode:'WA_SYNC_NOT_CONFIRMED'});return;}
       this._ensureDecryptionLedger();
       this.restartCount = 0;
+      this.healthFailures = 0;
+      this.lastHealthProbeAt = this.authenticatedProbeAt;
       this.captureHealth.lastConnectionAt = Date.now();
       this._status('connected', 'WhatsApp conectado por Baileys, integração não oficial. Use apenas grupos autorizados.',{operationalState:typeof socket.fetchBlocklist==='function'&&this.initialSyncVerified?'connected':'connected-with-problems',serverAuthenticated:typeof socket.fetchBlocklist==='function',synchronizationConfirmed:this.initialSyncVerified,synchronizationSource:this.initialSyncVerified?'pending-notifications-and-buffer-flush':'not-reported',serverVerifiedAt:this.authenticatedProbeAt||null});
       }finally{if(this.openingOwner===openingOwner)this.openingOwner=null;}
@@ -710,9 +712,28 @@ class WhatsAppAdapter extends EventEmitter {
     const rawCode = error?.output?.statusCode || error?.statusCode;
     const code = rawCode == null ? null : Number(rawCode);
     const info = this._disconnectInfo(error);
+    const reasons = this.library.DisconnectReason || {};
+    // A successful pairing requires a transport restart. Keep the preparation
+    // (including the credential flush) under the same lock as Connect and
+    // Reconectar, so the recovery broker cannot create a second socket.
+    if (!this.requestedDisconnect && code === (reasons.restartRequired || 515) && this.restartCount < 1) {
+      this.restartCount += 1;
+      this._status('connecting', 'Finalizando a autenticação do WhatsApp…', { ready: false, operationalState: 'synchronizing' });
+      this._connectionDiagnostic('restart', 'WA_PAIRING_RESTART', 'Reinício solicitado pelo WhatsApp após a autenticação; sessão preservada.');
+      const previous = this.connectPromise, authStore = this.authStore;
+      let operation;
+      operation = (async () => {
+        await previous?.catch(() => {});
+        await authStore?.writeChain;
+        if (generation !== this.generation || this.requestedDisconnect) return this.status;
+        return this._connect();
+      })().finally(() => { if (this.connectPromise === operation) this.connectPromise = null; });
+      this.connectPromise = operation;
+      await operation;
+      return;
+    }
     if(code===405){this.store?.setSetting?.('wa.protocolVersionCache',null);this._connectionDiagnostic('failed','WA_405','O WhatsApp recusou a versão da conexão. A próxima tentativa consultará novamente a versão do protocolo.');}
     else this._connectionDiagnostic('failed',info.errorCode,'A conexão foi interrompida antes de concluir ou durante o uso.',{reasonCode:info.reasonCode});
-    const reasons = this.library.DisconnectReason || {};
     if (this.status.state === 'restricted' || code === 403 || code === 429 || (reasons.forbidden && code === reasons.forbidden)) {
       this._status('restricted', 'O WhatsApp restringiu a conexão. Todos os envios estão pausados; respeite a restrição.', { ...info, reasonCode: 'restricted', retryable: false });
     } else if ((reasons.loggedOut != null && code === Number(reasons.loggedOut)) || code === 401) {
@@ -724,14 +745,10 @@ class WhatsAppAdapter extends EventEmitter {
       } catch {
         if (generation === this.generation) this._status('disconnected', 'Não foi possível remover a sessão inválida. Use Remover sessão antes de conectar novamente.', { ...info, reasonCode: 'session_expired', retryable: false });
       }
+    } else if (code === 440) {
+      this._status('disconnected', 'A conexão foi substituída por outra sessão. Feche outras instâncias que usam a mesma sessão e clique em Reconectar.', { ...info, operationalState: 'manual-intervention-required' });
     } else {
       this._status('disconnected', this.requestedDisconnect ? 'WhatsApp desconectado.' : info.reasonCode === 'internet' ? 'Sem conexão com a internet. Envios pausados; reconecte após restabelecer a rede.' : 'Conexão interrompida. Envios pausados; reconecte para continuar.', info);
-    }
-    // Pairing requires one transport restart. This never retries a submitted campaign item.
-    if (!this.requestedDisconnect && code === (reasons.restartRequired || 515) && this.restartCount < 1) {
-      this.restartCount += 1;
-      await this.authStore.writeChain.catch(() => {});
-      if (generation === this.generation && !this.requestedDisconnect) await this._connect();
     }
   }
 
@@ -740,11 +757,12 @@ class WhatsAppAdapter extends EventEmitter {
     const networkCode = error?.code || error?.cause?.code;
     const manual = this.requestedDisconnect === true;
     const reasonCode = manual ? 'manual' : [401].includes(Number(statusCode)) ? 'session_expired' :
+      Number(statusCode) === 440 ? 'session_replaced' :
       [403, 429, 463].includes(Number(statusCode)) ? 'restricted' :
       this.networkAvailable === false || ['ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH', 'ECONNREFUSED', 'ETIMEDOUT', 'ECONNRESET'].includes(networkCode) ? 'internet' : 'unexpected';
     const safeCode = Number.isInteger(Number(statusCode)) && statusCode != null ? `WA_${Number(statusCode)}` :
       /^[A-Z0-9_]{1,32}$/.test(String(networkCode || '')) ? String(networkCode) : 'WA_CONNECTION_CLOSED';
-    return { reasonCode, at: new Date().toISOString(), manual, retryable: !['manual', 'session_expired', 'restricted'].includes(reasonCode), errorCode: safeCode };
+    return { reasonCode, at: new Date().toISOString(), manual, retryable: !['manual', 'session_expired', 'restricted', 'session_replaced'].includes(reasonCode), errorCode: safeCode };
   }
 
   setNetworkOnline(online) { return this.setNetworkState({ online }); }
@@ -2132,10 +2150,47 @@ class WhatsAppAdapter extends EventEmitter {
     return resultPromise;
   }
 
-  checkOperationalHealth(){
-    if(this.healthProbe||this.status.state!=='connected'||this.requestedDisconnect||typeof this.socket?.fetchBlocklist!=='function'||Date.now()-(this.lastHealthProbeAt||this.authenticatedProbeAt||0)<120000)return this.healthProbe;
-    const socket=this.socket,generation=this.generation;this.lastHealthProbeAt=Date.now();
-    this.healthProbe=(async()=>{try{await this._boundedControl(()=>socket.fetchBlocklist(),{timeoutMs:Math.min(this.controlTimeoutMs,10000)});this._assertTransport(socket,generation);this.authenticatedProbeAt=Date.now();this.status={...this.status,serverAuthenticated:true,serverVerifiedAt:this.authenticatedProbeAt};return true;}catch(error){if(socket===this.socket&&generation===this.generation&&!this.requestedDisconnect){this._transportDiagnostic({},'connection.health','WA_HEALTH_CHECK_FAILED','O servidor não confirmou a sessão no prazo; recuperação controlada será iniciada.');this.abortConnectionAttempt('Sessão sem resposta na verificação operacional. Aguardando recuperação.');}return false;}finally{this.healthProbe=null;}})();return this.healthProbe;
+  checkOperationalHealth() {
+    const retryAfter = this.healthFailures ? 15000 : 120000;
+    if (this.healthProbe || this.status.state !== 'connected' || this.requestedDisconnect ||
+        !this.socket || Date.now() - (this.lastHealthProbeAt || this.authenticatedProbeAt || 0) < retryAfter) return this.healthProbe;
+    const socket = this.socket, generation = this.generation;
+    // Use the protocol's authenticated keepalive query, without repeatedly
+    // fetching personal block-list data. Legacy controlled sockets can probe
+    // through fetchBlocklist. Neither query sends a message to a contact.
+    const probe = typeof socket.query === 'function'
+      ? () => socket.query({ tag: 'iq', attrs: { to: 's.whatsapp.net', type: 'get', xmlns: 'w:p' }, content: [{ tag: 'ping', attrs: {} }] }, Math.min(this.controlTimeoutMs, 10000))
+      : typeof socket.fetchBlocklist === 'function' ? () => socket.fetchBlocklist() : null;
+    if (!probe) return;
+    this.lastHealthProbeAt = Date.now();
+    let operation;
+    operation = (async () => {
+      try {
+        await this._boundedControl(probe, { timeoutMs: Math.min(this.controlTimeoutMs, 10000) });
+        this._assertTransport(socket, generation);
+        const recovered = this.healthFailures > 0;
+        this.healthFailures = 0;
+        this.authenticatedProbeAt = Date.now();
+        this.status = { ...this.status, operationalState: 'connected', serverAuthenticated: true, serverVerifiedAt: this.authenticatedProbeAt, healthFailures: 0,
+          ...(recovered ? { detail: 'WhatsApp conectado. Verificação da sessão concluída.' } : {}) };
+        if (recovered) this._connectionDiagnostic('health', 'WA_HEALTH_RECOVERED', 'O servidor voltou a responder; transporte mantido sem reconexão.');
+        return true;
+      } catch (error) {
+        if (socket !== this.socket || generation !== this.generation || this.requestedDisconnect) return false;
+        this.healthFailures = (this.healthFailures || 0) + 1;
+        // A single failed query does not prove the authenticated transport is
+        // dead. Retain the last actual verification time; never manufacture
+        // fresh authentication or message-delivery evidence.
+        this._connectionDiagnostic('health', 'WA_HEALTH_CHECK_FAILED', 'Verificação sem resposta. Nova verificação limitada antes de substituir o transporte.', { consecutiveFailures: this.healthFailures, maximumFailures: 3, errorCode: this._disconnectInfo(error).errorCode });
+        this.status = { ...this.status, operationalState: 'connected-with-problems', healthFailures: this.healthFailures, detail: 'WhatsApp com resposta lenta. Verificando a sessão…' };
+        if (this.healthFailures >= 3) this.abortConnectionAttempt('O WhatsApp não respondeu a três verificações consecutivas. Reconexão controlada em andamento.');
+        return false;
+      } finally {
+        if (this.healthProbe === operation) this.healthProbe = null;
+      }
+    })();
+    this.healthProbe = operation;
+    return operation;
   }
 
   expirePendingDecryption(now=Date.now()) {

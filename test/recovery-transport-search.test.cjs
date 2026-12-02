@@ -244,6 +244,14 @@ test('R10 private opportunity identity resolves actual participant PN and authen
 });
 test('R10 unresolved LID is never converted to a fake telephone or sent to group',async t=>{const f=await fixture(t);await assert.rejects(f.adapter.resolveParticipantNumber({senderId:'998877665544@lid'}),/telefone|identificar|identidade/i);assert.equal(f.sent.length,0);});
 
-test('R10 a stale operational socket is probed once and a failing probe triggers controlled recovery',async t=>{const f=await fixture(t);let probes=0;f.adapter.lastHealthProbeAt=Date.now()-130000;f.socket.fetchBlocklist=async()=>{probes++;throw Error('Sem resposta');};const a=f.adapter.checkOperationalHealth(),b=f.adapter.checkOperationalHealth();assert.equal(a,b);await a;assert.equal(probes,1);assert.equal(f.adapter.status.state,'disconnected');assert.equal(f.adapter.status.reasonCode,'stalled');});
+test('R15 health probes are coalesced and spaced; only consecutive failures trigger recovery',async t=>{
+ const f=await fixture(t);let probes=0;const socket=f.socket;
+ f.adapter.lastHealthProbeAt=Date.now()-130000;socket.fetchBlocklist=async()=>{probes++;throw Error('Sem resposta');};
+ const a=f.adapter.checkOperationalHealth(),b=f.adapter.checkOperationalHealth();assert.equal(a,b);await a;assert.equal(probes,1);
+ assert.equal(f.adapter.socket,socket);assert.equal(f.adapter.status.operationalState,'connected-with-problems');
+ f.adapter.checkOperationalHealth();assert.equal(probes,1,'heartbeat must respect retry spacing');
+ for(let i=0;i<2;i++){f.adapter.lastHealthProbeAt=Date.now()-16000;await f.adapter.checkOperationalHealth();}
+ assert.equal(probes,3);assert.equal(f.adapter.status.state,'disconnected');assert.equal(f.adapter.status.reasonCode,'stalled');
+});
 test('R10 frequent UI refreshes do not create excess server health queries',async t=>{const f=await fixture(t);let probes=0;f.socket.fetchBlocklist=async()=>{probes++;return[];};for(let i=0;i<100;i++)await f.adapter.checkOperationalHealth();assert.equal(probes,0);});
 test('R10 persisted Brazilian phone variant requires refreshed authenticated alias proof after reconnect',async t=>{const f=await fixture(t),canonical=OWNER_PHONE.slice(0,4)+OWNER_PHONE.slice(5),original=f.adapter.resolveRecipient;let called=0;f.adapter.resolveRecipient=async number=>{called++;assert.equal(number,OWNER_PHONE);const phones=[canonical,OWNER_PHONE],binding={phones,generation:f.adapter.generation,socket:f.socket,accountId:f.adapter._ownAccount().id,expiresAt:Date.now()+60000};for(const p of phones)f.adapter.verifiedRecipientAliases.set(p,binding);return{jid:canonical+'@s.whatsapp.net',phone:canonical,identityAliasesConfirmed:true};};t.after(()=>f.adapter.resolveRecipient=original);const resolved=await f.adapter.resolveParticipantNumber({senderId:canonical+'@s.whatsapp.net',senderPhone:OWNER_PHONE});assert.equal(called,1);assert.equal(resolved.phone,canonical);assert.deepEqual(new Set(f.adapter.verifiedPhoneAliases(canonical)),new Set([canonical,OWNER_PHONE]));});

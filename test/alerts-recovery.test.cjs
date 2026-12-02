@@ -100,3 +100,26 @@ test('R11 network return does not bypass manual disconnect, automatic disabled o
 test('R11 recovery heartbeat never bypasses exhausted attempt budget or revoked session',async t=>{const f=fixture({initialState:'disconnected'});t.after(()=>f.service.shutdown());f.service.start();f.service._cancelReconnect();f.service.reconnectAttempts=5;for(let i=0;i<10;i++)f.service.checkRecoveryHealth();assert.equal(f.scheduled.size,0);f.service.reconnectAttempts=0;f.adapter.status={state:'disconnected',reasonCode:'session_expired',retryable:false};f.service.checkRecoveryHealth();assert.equal(f.scheduled.size,0);});
 
 test('R11 closing during preparation cannot rearm recovery or read configuration after shutdown',async()=>{const f=fixture({initialState:'disconnected'});f.service.start();f.adapter.connect=async()=>new Promise(()=>{});const pending=f.service.reconnect().catch(()=>{});await settle();let invalidCalls=0;f.service._scheduleReconnect=()=>{if(f.service.closed)invalidCalls++;};await f.service.shutdown();await pending;assert.equal(invalidCalls,0);});
+
+test('R15 brief reconnections retain the retry budget; a full minute of health resets it', async t => {
+ const f=fixture();t.after(()=>f.service.shutdown());f.service.start();f.service.reconnectAttempts=3;
+ await f.status({state:'disconnected',reasonCode:'unexpected',retryable:true});
+ await f.status({state:'connected',ready:true});assert.equal(f.service.reconnectAttempts,3);
+ f.clock.at+=59000;f.service.checkRecoveryHealth();assert.equal(f.service.reconnectAttempts,3);
+ await f.status({state:'disconnected',reasonCode:'unexpected',retryable:true});
+ await f.status({state:'connected',ready:true});f.clock.at+=60000;f.service.checkRecoveryHealth();assert.equal(f.service.reconnectAttempts,0);
+});
+
+test('R15 a failed health probe cannot reset the finite reconnect budget', async t => {
+ const f=fixture();t.after(()=>f.service.shutdown());f.service.start();f.service.reconnectAttempts=4;
+ await f.status({state:'connected',ready:true});f.clock.at+=120000;f.adapter.healthFailures=1;
+ f.service.checkRecoveryHealth();assert.equal(f.service.reconnectAttempts,4);
+ f.adapter.healthFailures=0;f.service.checkRecoveryHealth();f.clock.at+=60000;f.service.checkRecoveryHealth();assert.equal(f.service.reconnectAttempts,0);
+});
+
+test('R15 session replacement stops automatic retries and records the action needed', async t => {
+ const f=fixture();t.after(()=>f.service.shutdown());f.service.start();
+ await f.status({state:'disconnected',reasonCode:'session_replaced',errorCode:'WA_440',retryable:false});
+ for(let i=0;i<20;i++)f.service.checkRecoveryHealth();assert.equal(f.scheduled.size,0);
+ assert.match(f.service.getRecoveryState().incident.reason,/Outra sessão/);
+});

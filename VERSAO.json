@@ -1,12 +1,13 @@
 {
-  "tag": "v2.3.2-qr-r14",
+  "tag": "v2.3.2-estabilidade-r15",
   "installer": "Kenned-Code-Disparos-Setup-x64.exe",
-  "installerSha256": "c10fca0e9d9d6d1a8a84a7d084be54466d225618ed7376828789dc82e4374716",
-  "asarSha256": "1c9210579e64d165a46acd58dbac0ba064b9886b1647a8f385ef9a154ee9efa9",
+  "installerSha256": "27015b47f3cbe0a859365fb608c6fd15a90562016d0545460d682fd73e482de5",
+  "asarSha256": "08ca19187512cc96b93e00f8d688d1f2931b25f751a00ea9c1560b15fa783db8",
   "packagedSourceFilesAudited": 87,
   "latestRecommended": false,
-  "validationStatus": "anonymous real WhatsApp QR issued; Windows installation, DPAPI and account pairing pending",
-  "automatedTests": 1609,
-  "automatedPassed": 1609,
-  "distribution": "GitHub pre-release; manual update; data profile unchanged"
+  "validationStatus": "controlled recovery regression suite passed; anonymous real QR issued; physical Windows, DPAPI and authenticated long-running account pending",
+  "automatedTests": 1623,
+  "automatedPassed": 1623,
+  "controlledRecoveryCycles": 100,
+  "distribution": "GitHub pre-release; manual update; unchanged data profile and database schema"
 }

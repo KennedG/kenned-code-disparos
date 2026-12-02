@@ -92,6 +92,7 @@ class AlertService extends EventEmitter {
     this.reconnecting = null;
     this.reconnectNextAttemptAt = null;
     this.connectionPhaseAt=this.now();this.connectionStalled=false;
+    this.healthySince = null;
     this.flushing = null;
     this.disconnectOccurrence = null;
     this.previousState = adapter?.status?.state;
@@ -224,6 +225,7 @@ class AlertService extends EventEmitter {
     const newMode = adapter.status?.mode === 'simulated' ? 'simulated' : 'whatsapp';
     if (oldMode !== newMode) for (const notification of this._list('notifications')) if (notification.active === true && notification.integrationMode === oldMode) this.resolveIncident(notification.occurrenceId || notification.id, { reason: 'Monitoramento desse modo encerrado pela troca de integração.' });
     this.adapter = adapter;
+    this.healthySince = null;
     this.integrationMode = adapter.status?.mode === 'simulated' ? 'simulated' : 'whatsapp';
     this.adapterRevision++;
     if (oldMode !== this._mode()) { this.disconnectOccurrence = null; this.activeBeforeDisconnect.clear(); this.reconnectAttempts = 0; }
@@ -755,10 +757,11 @@ class AlertService extends EventEmitter {
     const previous = this.previousState;
     if(previous!==status.state){this.connectionPhaseAt=this.now();this.connectionStalled=false;}
     this.previousState = status.state;
+    if (status.state !== 'connected' || !this._connectionReady(status)) this.healthySince = null;
     if (status.state === 'connected') {
       if (!this._connectionReady(status)) { this.emit('change'); return; }
       this._cancelReconnect();
-      this.reconnectAttempts = 0;
+      this.healthySince ??= this.now();
       this.store.setSetting?.(`manualDisconnect:${this._mode()}`, false);
       const occurrence = this.disconnectOccurrence;
       const recoveredAt = this.now();
@@ -790,7 +793,7 @@ class AlertService extends EventEmitter {
       this._cancelReconnect(); this.store.setSetting?.(`manualDisconnect:${this._mode()}`, true); this.activeBeforeDisconnect.clear(); this.emit('change'); return;
     }
     if (!this.disconnectOccurrence && (previous === 'connected' || ['expired', 'session_expired', 'internet', 'unexpected', 'restricted'].includes(status.reasonCode))) {
-      const reason = { internet: 'Sem conexão com a internet.', expired: 'A sessão do WhatsApp expirou; conecte novamente.', session_expired: 'A sessão do WhatsApp expirou; conecte novamente.', restricted: 'O serviço restringiu os envios. Confira os limites e aguarde a liberação da integração.', unexpected: 'O WhatsApp desconectou inesperadamente.' }[status.reasonCode] || 'A conexão com o WhatsApp foi interrompida.';
+      const reason = { internet: 'Sem conexão com a internet.', expired: 'A sessão do WhatsApp expirou; conecte novamente.', session_expired: 'A sessão do WhatsApp expirou; conecte novamente.', session_replaced: 'Outra sessão substituiu esta conexão. Feche outras instâncias que usam a mesma sessão e reconecte pelo painel.', restricted: 'O serviço restringiu os envios. Confira os limites e aguarde a liberação da integração.', unexpected: 'O WhatsApp desconectou inesperadamente.' }[status.reasonCode] || 'A conexão com o WhatsApp foi interrompida.';
       const originalAt = typeof status.at === 'number' ? status.at : Date.parse(status.at);
       const affectedCampaigns = this._affectedCampaigns();
       this.disconnectOccurrence = { id: randomUUID(), at: Number.isFinite(originalAt) ? originalAt : this.now(), code: codeOf(status.errorCode || status.code, 'WHATSAPP_DISCONNECTED'), reason, automaticRecovery: this._canReconnect(status), needsAuthentication: ['expired', 'session_expired'].includes(status.reasonCode), event: 'disconnect', integrationMode: this._mode(), affectedCampaigns, recipientSnapshot: this._recipients(null), pending: affectedCampaigns.reduce((count, campaign) => count + campaign.pending, 0) };
@@ -845,6 +848,12 @@ class AlertService extends EventEmitter {
     if(!this.closed&&!this._stopped())this.adapter?.checkOperationalHealth?.();
     if(this.closed||this._stopped()||this.store.getSetting(`manualDisconnect:${this._mode()}`,false))return;
     const status=this.adapter?.status||{},config=this.store.getSetting('reconnect',{});
+    // A brief open/close must not reset the budget and create an endless loop.
+    // Only a full minute of verified readiness starts a new recovery budget.
+    if (this._connectionReady(status) && !this.adapter?.healthFailures) {
+      this.healthySince ??= this.now();
+      if (this.now() - this.healthySince >= 60000) this.reconnectAttempts = 0;
+    } else this.healthySince = null;
     if(config.enabled===false||status.qr||['manual','session_expired','restricted'].includes(status.reasonCode))return;
     if(status.state==='disconnected')this._scheduleReconnect(status);
     const deadline=Math.max(15,Math.min(180,Number(config.connectTimeoutSeconds)||45))*1000;

@@ -1,6 +1,6 @@
 # Histórico de versões
 
-Revisão mais recente para validação: **correção de QR R14**. Corrige rejeição 405 do protocolo anterior e inclui recuperação segura da sessão. Disparo e Automação compartilham a mesma sessão e fila coordenada; ambos mantêm painéis e dados próprios. Não substitui homologação de WhatsApp real ou Windows físico. A distribuição atual está descrita em `docs/RESULTADOS-INTEGRACAO-COMUNIDADE.md`. A escolha da versão vigente no Drive continua registrada separadamente.
+Revisão mais recente para validação: **estabilidade de conexão R15**, mantendo a linha 2.3.2. Corrige encerramento por uma falha isolada do monitor, reinício de pareamento fora da trava, tentativas em sessão substituída e orçamento de recuperação em conexões instáveis. Preserva a correção de QR R14, a sessão única e a fila coordenada entre Disparos e Automação. 1.623 testes automatizados aprovados; Windows físico e conta autenticada permanecem pendentes. Veja `RESULTADOS-ESTABILIDADE.md` e `docs/ESTABILIDADE-WHATSAPP.md`. A organização no Drive continua separada.
 
 - v1.0.0
 - v1.0.1

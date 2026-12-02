@@ -1,0 +1,26 @@
+KENNED CODE DISPAROS — ATUALIZAÇÃO DE ESTABILIDADE
+
+1. Encerre o aplicativo pela bandeja e feche outras cópias que usem a mesma sessão.
+2. Faça uma cópia local protegida de %APPDATA%\Mega Disparos.
+3. Execute Kenned-Code-Disparos-Setup-x64.exe sobre a instalação existente.
+4. Abra o aplicativo e confira Conexão. Não apague a pasta de dados nem a sessão.
+
+A atualização mantém campanhas, contatos, mídias, controles de envio e licença.
+Disparos e Automação continuam compartilhando uma única conexão.
+
+Foi corrigido o desligamento da sessão após uma única falha de verificação,
+a disputa de preparação durante o reinício de pareamento e o orçamento de
+reconexões em conexões instáveis. Sessão substituída por outra instância agora
+tem orientação própria e não entra em uma disputa automática.
+
+Se precisar voltar: feche o aplicativo e instale o pacote anterior sobre ele.
+Esta revisão não muda o esquema do banco. Não restaure backups antigos após
+novos envios sem conferir o controle operacional de mensagens confirmadas.
+
+A integração WhatsApp é não oficial. O teste anônimo de QR foi executado sem
+parear conta e sem enviar mensagens. Instalação física no Windows, DPAPI,
+pareamento e uso prolongado com sua conta ainda precisam ser validados.
+
+Se cair novamente: exporte somente os registros em Diagnóstico/Logs e informe
+o horário. Não envie a pasta credentials, arquivos de sessão ou identidade de
+licença. O arquivo de diagnóstico antigo da conversa não estava disponível.

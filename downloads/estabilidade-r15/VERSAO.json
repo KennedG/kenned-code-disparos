@@ -1,0 +1,13 @@
+{
+  "tag": "v2.3.2-estabilidade-r15",
+  "installer": "Kenned-Code-Disparos-Setup-x64.exe",
+  "installerSha256": "27015b47f3cbe0a859365fb608c6fd15a90562016d0545460d682fd73e482de5",
+  "asarSha256": "08ca19187512cc96b93e00f8d688d1f2931b25f751a00ea9c1560b15fa783db8",
+  "packagedSourceFilesAudited": 87,
+  "latestRecommended": false,
+  "validationStatus": "controlled recovery regression suite passed; anonymous real QR issued; physical Windows, DPAPI and authenticated long-running account pending",
+  "automatedTests": 1623,
+  "automatedPassed": 1623,
+  "controlledRecoveryCycles": 100,
+  "distribution": "GitHub pre-release; manual update; unchanged data profile and database schema"
+}
