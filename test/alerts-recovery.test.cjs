@@ -123,3 +123,11 @@ test('R15 session replacement stops automatic retries and records the action nee
  for(let i=0;i<20;i++)f.service.checkRecoveryHealth();assert.equal(f.scheduled.size,0);
  assert.match(f.service.getRecoveryState().incident.reason,/Outra sessão/);
 });
+
+test('R16 handshake, authentication and synchronization have separate bounded watchdog phases', async t => {
+ const f=fixture({initialState:'connecting',settings:{reconnect:{enabled:true,connectTimeoutSeconds:45}}});t.after(()=>f.service.shutdown());f.service.start();let aborted=0;
+ f.adapter.abortConnectionAttempt=()=>{aborted++;f.adapter.status={state:'disconnected',reasonCode:'stalled',retryable:true};};
+ await f.status({state:'connecting',operationalState:'authenticating'});f.clock.at+=44000;
+ await f.status({state:'connecting',operationalState:'synchronizing'});f.clock.at+=2000;f.service.checkRecoveryHealth();assert.equal(aborted,0);
+ f.clock.at+=43001;f.service.checkRecoveryHealth();assert.equal(aborted,1);assert.equal(f.scheduled.size,1);
+});

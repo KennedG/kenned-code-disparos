@@ -1,13 +1,12 @@
 {
-  "tag": "v2.3.2-estabilidade-r15",
-  "installer": "Kenned-Code-Disparos-Setup-x64.exe",
-  "installerSha256": "27015b47f3cbe0a859365fb608c6fd15a90562016d0545460d682fd73e482de5",
-  "asarSha256": "08ca19187512cc96b93e00f8d688d1f2931b25f751a00ea9c1560b15fa783db8",
+  "tag": "v2.3.2-conexao-r16",
+  "installer": "Kenned-Code-Disparos-Conexao-Setup-x64.exe",
+  "installerSha256": "b8914bb1e96abec967a4efdb6f7ca248146a4ad7f3673580132f1c0989309e5b",
+  "asarSha256": "a90d6e6e13d7178c004bd0ea04b244a257ea14e1f4a66361c827e0e2b90ce5bb",
   "packagedSourceFilesAudited": 87,
   "latestRecommended": false,
-  "validationStatus": "controlled recovery regression suite passed; anonymous real QR issued; physical Windows, DPAPI and authenticated long-running account pending",
-  "automatedTests": 1623,
-  "automatedPassed": 1623,
-  "controlledRecoveryCycles": 100,
-  "distribution": "GitHub pre-release; manual update; unchanged data profile and database schema"
+  "validationStatus": "authentication and synchronization regressions passed with controlled protocol; anonymous real QR issued; customer account and physical Windows validation pending",
+  "automatedTests": 1635,
+  "automatedPassed": 1635,
+  "distribution": "GitHub pre-release; manual update; original data profile and database schema"
 }

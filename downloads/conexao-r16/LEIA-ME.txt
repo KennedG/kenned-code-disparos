@@ -1,0 +1,23 @@
+KENNED CODE DISPAROS — CORREÇÃO DA ABERTURA DA SESSÃO
+
+1. Encerre o aplicativo pela bandeja.
+2. Faça uma cópia local protegida de %APPDATA%\Mega Disparos.
+3. Execute Kenned-Code-Disparos-Conexao-Setup-x64.exe sobre a instalação existente.
+4. Abra Conexão e clique em Conectar/Reconectar. Não apague a sessão nem o AppData.
+
+A conexão usa a verificação autenticada do próprio protocolo, sem depender
+indevidamente da consulta à lista de bloqueados. A sincronização respeita o
+prazo configurado; falhas apontam a etapa correta sob o mesmo rastreamento.
+O estado Conectado continua exigindo autenticação e sincronização confirmadas.
+
+Não há migração de banco nem alteração de licenças ou cadastros. Disparos e
+Automação mantêm uma conexão compartilhada. Para voltar, encerre e execute
+o instalador anterior, preservando os registros de novos envios.
+
+Ainda falta validar instalação/DPAPI e autenticação com a sua conta no Windows,
+assim como uso prolongado e confirmação de envio/recebimento de teste autorizado.
+Os testes anônimos de QR não comprovam esses fluxos.
+
+Se a conexão não avançar, use Diagnóstico -> Exportar registros, com filtros
+limpos. O arquivo completo inclui revisão interna e etapas posteriores ao
+WA_SOCKET_CREATED. Não envie pastas de credenciais ou identidade de licença.

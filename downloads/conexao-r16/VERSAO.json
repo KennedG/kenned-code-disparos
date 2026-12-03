@@ -1,0 +1,12 @@
+{
+  "tag": "v2.3.2-conexao-r16",
+  "installer": "Kenned-Code-Disparos-Conexao-Setup-x64.exe",
+  "installerSha256": "b8914bb1e96abec967a4efdb6f7ca248146a4ad7f3673580132f1c0989309e5b",
+  "asarSha256": "a90d6e6e13d7178c004bd0ea04b244a257ea14e1f4a66361c827e0e2b90ce5bb",
+  "packagedSourceFilesAudited": 87,
+  "latestRecommended": false,
+  "validationStatus": "authentication and synchronization regressions passed with controlled protocol; anonymous real QR issued; customer account and physical Windows validation pending",
+  "automatedTests": 1635,
+  "automatedPassed": 1635,
+  "distribution": "GitHub pre-release; manual update; original data profile and database schema"
+}

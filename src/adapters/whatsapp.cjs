@@ -470,14 +470,15 @@ class WhatsAppAdapter extends EventEmitter {
     return operation;
   }
 
-  abortConnectionAttempt(reason = 'Conexão sem prontidão no prazo configurado.') {
+  abortConnectionAttempt(reason = 'Conexão sem prontidão no prazo configurado.', { code = 'WA_RECOVERY_DEADLINE', diagnosticDetail = {} } = {}) {
     this.preparationController?.abort();
     this.campaignPreparation.discard();
     this.connectionRequestRevision=(this.connectionRequestRevision||0)+1;
     this.generation++;this.connectPromise=null;
     const socket=this.socket;this.socket=null;this._resolveAllPending();
     try{socket?.end?.(new Error(reason));}catch{}
-    this._status('disconnected',reason,{manual:false,retryable:true,reasonCode:'stalled',errorCode:'WA_RECOVERY_DEADLINE',operationalState:'reconnection-failed'});
+    this._connectionDiagnostic('failed',code,reason,diagnosticDetail);
+    this._status('disconnected',reason,{manual:false,retryable:true,reasonCode:'stalled',errorCode:code,operationalState:'reconnection-failed'});
   }
 
   async _connect() {
@@ -491,7 +492,7 @@ class WhatsAppAdapter extends EventEmitter {
     await this._ensureProtection();
     if(requestRevision!==(this.connectionRequestRevision||0)||this.requestedDisconnect)return this.status;
     this.connectionTraceId = randomUUID();
-    this._status('connecting', 'Preparando a conexão não oficial com o WhatsApp…');
+    this._status('connecting', 'Preparando a conexão não oficial com o WhatsApp…', { operationalState: 'connecting' });
     const generation = ++this.generation;
     const controller = new AbortController();this.preparationController=controller;
     const active = () => generation===this.generation && requestRevision===(this.connectionRequestRevision||0) && !this.requestedDisconnect && !controller.signal.aborted;
@@ -558,7 +559,8 @@ class WhatsAppAdapter extends EventEmitter {
         keepAliveIntervalMs: 30000
       });
       this.socket = socket;
-      this._connectionDiagnostic('socket','WA_SOCKET_CREATED','Transporte iniciado; aguardando QR Code ou autenticação da sessão.',{versionSource:version.source||'library-default',protocolVersion:version.version||null});
+      this._connectionDiagnostic('socket','WA_SOCKET_CREATED','Transporte iniciado; aguardando QR Code ou autenticação da sessão.',{versionSource:version.source||'library-default',protocolVersion:version.version||null,applicationRevision:require('../../package.json').releaseRevision,sessionRegistered:auth.creds?.registered===true});
+      this._status('connecting', 'Aguardando resposta do WhatsApp para exibir o QR Code ou autenticar a sessão salva…', { operationalState: 'connecting', ready: false });
       this.syncNotificationsKnown=typeof socket.ev?.isBuffering==='function';
       socket.ev.on('creds.update', update => {
         if (generation !== this.generation) return;
@@ -671,6 +673,7 @@ class WhatsAppAdapter extends EventEmitter {
 
   async _connectionUpdate(update, socket, generation) {
     if (generation !== this.generation || socket !== this.socket) return;
+    if (update.connection === 'connecting') this._connectionDiagnostic('handshake', 'WA_TRANSPORT_CONNECTING', 'O transporte está negociando a conexão com o WhatsApp.');
     if(typeof update.receivedPendingNotifications==='boolean'){this.syncNotificationsKnown=true;this.pendingNotificationsReceived=update.receivedPendingNotifications;}
     if (update.qr) {
       const qr = await require('qrcode').toDataURL(update.qr, { errorCorrectionLevel: 'M', margin: 2, width: 300 });
@@ -684,16 +687,27 @@ class WhatsAppAdapter extends EventEmitter {
         this._status('connecting', readiness.detail, { ready: false, reasonCode: readiness.reasonCode, errorCode: readiness.reasonCode });
         return;
       }
-      if(typeof socket.fetchBlocklist!=='function'){this._status('connecting','A sessão ainda não confirmou autenticação. Consulte o diagnóstico.',{operationalState:'connected-with-problems',ready:false,errorCode:'WA_AUTH_PROBE_UNAVAILABLE'});return;}
+      if(!this._serverProbeMethod(socket)){this._connectionDiagnostic('failed','WA_AUTH_PROBE_UNAVAILABLE','A integração não disponibiliza uma verificação autenticada.');this._status('connecting','A sessão ainda não confirmou autenticação. Consulte o diagnóstico.',{operationalState:'connected-with-problems',ready:false,errorCode:'WA_AUTH_PROBE_UNAVAILABLE'});return;}
       if(this.openingOwner?.generation===generation)return;const openingOwner={generation};this.openingOwner=openingOwner;try{
-      if(typeof socket.fetchBlocklist==='function'){
-        this._status('connecting','Autenticando a sessão com o servidor do WhatsApp…',{operationalState:'synchronizing',ready:false});
-        try { await this._boundedControl(()=>socket.fetchBlocklist(),{timeoutMs:Math.min(this.controlTimeoutMs,15000)}); }
-        catch(error){if(socket===this.socket&&generation===this.generation)this.abortConnectionAttempt('O servidor não confirmou a prontidão da sessão. A recuperação terá tentativas limitadas.');return;}
-        if(socket!==this.socket||generation!==this.generation||this.requestedDisconnect)return;
-        this.authenticatedProbeAt=Date.now();
+      this._status('connecting','Verificando a autenticação com o WhatsApp…',{operationalState:'authenticating',ready:false});
+      this._connectionDiagnostic('authenticating','WA_AUTH_PROBE_STARTED','Transporte aberto. Verificando a resposta autenticada do servidor.',{method:this._serverProbeMethod(socket)});
+      for(let attempt=1;attempt<=2;attempt++){
+        try {
+          await this._probeAuthenticatedServer(socket,{timeoutMs:Math.min(this.controlTimeoutMs,15000)});
+          if(socket!==this.socket||generation!==this.generation||this.requestedDisconnect)return;
+          this.authenticatedProbeAt=Date.now();
+          this._connectionDiagnostic('authenticated','WA_AUTH_PROBE_CONFIRMED','O servidor confirmou a consulta autenticada. A sincronização ainda será verificada.',{method:this._serverProbeMethod(socket),attempt});
+          break;
+        }catch(error){
+          if(socket!==this.socket||generation!==this.generation||this.requestedDisconnect)return;
+          const errorCode=this._disconnectInfo(error).errorCode;
+          if(attempt===2){this.abortConnectionAttempt('Não foi possível confirmar a sessão com o servidor. A sessão salva foi preservada.',{code:'WA_AUTH_PROBE_FAILED',diagnosticDetail:{attempt,errorCode}});return;}
+          this._connectionDiagnostic('authenticating','WA_AUTH_PROBE_RETRY','Uma verificação falhou. Será feita uma nova consulta antes de substituir a conexão.',{attempt,errorCode});
+          await new Promise(resolve=>setTimeout(resolve,Math.min(this.controlTimeoutMs,1000)));
+          if(socket!==this.socket||generation!==this.generation||this.requestedDisconnect)return;
+        }
       }
-      try{await this._waitForInitialSync(socket,generation);}catch(error){if(socket===this.socket&&generation===this.generation)this.abortConnectionAttempt('A sincronização ainda não foi concluída. A recuperação continuará com tentativas limitadas.');return;}
+      try{await this._waitForInitialSync(socket,generation);}catch(error){if(socket===this.socket&&generation===this.generation){this.abortConnectionAttempt('A sessão respondeu, mas a sincronização não foi concluída. Os dados e a sessão foram preservados.',{code:'WA_INITIAL_SYNC_TIMEOUT',diagnosticDetail:{pendingNotificationsReceived:this.pendingNotificationsReceived===true,buffering:socket.ev?.isBuffering?.()===true}});}return;}
       if(socket!==this.socket||generation!==this.generation||this.requestedDisconnect)return;
       this.initialSyncVerified=this.syncNotificationsKnown&&this.pendingNotificationsReceived;
       if(!this.initialSyncVerified){this._status('connecting','Aguardando confirmação da sincronização.',{operationalState:'synchronizing',ready:false,errorCode:'WA_SYNC_NOT_CONFIRMED'});return;}
@@ -702,7 +716,8 @@ class WhatsAppAdapter extends EventEmitter {
       this.healthFailures = 0;
       this.lastHealthProbeAt = this.authenticatedProbeAt;
       this.captureHealth.lastConnectionAt = Date.now();
-      this._status('connected', 'WhatsApp conectado por Baileys, integração não oficial. Use apenas grupos autorizados.',{operationalState:typeof socket.fetchBlocklist==='function'&&this.initialSyncVerified?'connected':'connected-with-problems',serverAuthenticated:typeof socket.fetchBlocklist==='function',synchronizationConfirmed:this.initialSyncVerified,synchronizationSource:this.initialSyncVerified?'pending-notifications-and-buffer-flush':'not-reported',serverVerifiedAt:this.authenticatedProbeAt||null});
+      this._status('connected', 'WhatsApp conectado por Baileys, integração não oficial. Use apenas grupos autorizados.',{operationalState:'connected',serverAuthenticated:true,synchronizationConfirmed:true,synchronizationSource:'pending-notifications-and-buffer-flush',serverVerifiedAt:this.authenticatedProbeAt||null});
+      this._connectionDiagnostic('ready','WA_SESSION_OPERATIONAL','Sessão autenticada e sincronização confirmada. Isso não é confirmação de envio ou entrega de mensagens.');
       }finally{if(this.openingOwner===openingOwner)this.openingOwner=null;}
     }
     if (update.connection !== 'close') return;
@@ -858,8 +873,10 @@ class WhatsAppAdapter extends EventEmitter {
   }
 
   async _waitForInitialSync(socket,generation) {
-    const deadline=Date.now()+Math.min(this.controlTimeoutMs,25000);
+    const seconds=Math.max(15,Math.min(180,Number(this.store?.getSetting?.('reconnect',{})?.connectTimeoutSeconds)||45));
+    const deadline=Date.now()+Math.min(this.controlTimeoutMs,seconds*1000);
     this._status('connecting','Sincronizando o WhatsApp…',{operationalState:'synchronizing',ready:false});
+    this._connectionDiagnostic('synchronizing','WA_SYNC_WAITING','Aguardando processamento das notificações pendentes e liberação do buffer da integração.');
     while(!this.syncNotificationsKnown||!this.pendingNotificationsReceived||socket.ev?.isBuffering?.()===true){
       if(socket!==this.socket||generation!==this.generation||this.requestedDisconnect)throw definitiveError('Sessão alterada durante a sincronização.',true,'WA_SYNC_SESSION_CHANGED');
       if(Date.now()>=deadline)throw definitiveError('Sincronização ainda não concluída.',true,'WA_INITIAL_SYNC_TIMEOUT');
@@ -881,16 +898,36 @@ class WhatsAppAdapter extends EventEmitter {
     return { ...result, ready: result.ready && this.status.state === 'connected'&&this.status.serverAuthenticated===true&&this.initialSyncVerified===true, authenticated:this.status.serverAuthenticated===true,synchronized:this.initialSyncVerified===true,state: this.status.state, mode: 'whatsapp', simulation: false };
   }
 
+  _serverProbeMethod(socket = this.socket) {
+    return typeof socket?.query==='function'?'authenticated-protocol-ping':typeof socket?.fetchBlocklist==='function'?'legacy-authenticated-query':null;
+  }
+
+  async _probeAuthenticatedServer(socket,{signal,timeoutMs=15000}={}) {
+    const timeout=Math.max(1,Math.min(Number(timeoutMs)||15000,this.controlTimeoutMs,30000));
+    const method=this._serverProbeMethod(socket);
+    if(!method)throw definitiveError('A integração não disponibiliza uma consulta autenticada.',false,'WA_AUTH_PROBE_UNAVAILABLE');
+    try {
+      const response=await this._boundedControl(()=>method==='authenticated-protocol-ping'
+        ? socket.query({tag:'iq',attrs:{to:'s.whatsapp.net',type:'get',xmlns:'w:p'},content:[{tag:'ping',attrs:{}}]},timeout)
+        : socket.fetchBlocklist(),{signal,timeoutMs:timeout});
+      if(method==='authenticated-protocol-ping'&&(!response||response.tag!=='iq'||response.attrs?.type!=='result'))throw definitiveError('O servidor não confirmou uma resposta válida à verificação da sessão.',true,'WA_AUTH_PROBE_INVALID_RESPONSE');
+      return {method};
+    }catch(error){
+      if(error.code==='WA_GROUP_CHECK_TIMEOUT')throw definitiveError('O servidor não respondeu à verificação da sessão no prazo.',true,'WA_SERVER_PROBE_TIMEOUT');
+      throw error;
+    }
+  }
+
   async testConnection({ signal, timeoutMs } = {}) {
     const initial = this.getConnectionReadiness(), checkedAt = Date.now();
     if (!initial.ready) return { ...initial, checkedAt, verified: false, code: initial.reasonCode, serverProbeSupported: false };
     const socket = this.socket, generation = this.generation;
-    if (typeof socket.fetchBlocklist !== 'function') return { ...initial, checkedAt, verified: false, code: 'WA_SESSION_READY_LOCAL', serverProbeSupported: false,
+    if (!this._serverProbeMethod(socket)) return { ...initial, checkedAt, verified: false, code: 'WA_SESSION_READY_LOCAL', serverProbeSupported: false,
       detail: 'Sessão e transporte prontos. A integração não disponibilizou uma consulta de teste; isso não comprova envio ou recebimento.' };
     try {
       // Read-only authenticated server query. Its returned personal data is never
       // exposed, cached or logged, and it does not send a test message.
-      await this._boundedControl(() => socket.fetchBlocklist(), { signal, timeoutMs });
+      await this._probeAuthenticatedServer(socket, { signal, timeoutMs });
       this._assertTransport(socket, generation);
       return { ...this.getConnectionReadiness(), checkedAt, verified: true, serverProbeSupported: true, code: 'WA_CONNECTION_PROBE_OK', detail: 'O servidor respondeu à consulta autenticada. Envio e recebimento de mensagens exigem um teste separado com destinatário autorizado.' };
     } catch (error) {
@@ -2158,15 +2195,12 @@ class WhatsAppAdapter extends EventEmitter {
     // Use the protocol's authenticated keepalive query, without repeatedly
     // fetching personal block-list data. Legacy controlled sockets can probe
     // through fetchBlocklist. Neither query sends a message to a contact.
-    const probe = typeof socket.query === 'function'
-      ? () => socket.query({ tag: 'iq', attrs: { to: 's.whatsapp.net', type: 'get', xmlns: 'w:p' }, content: [{ tag: 'ping', attrs: {} }] }, Math.min(this.controlTimeoutMs, 10000))
-      : typeof socket.fetchBlocklist === 'function' ? () => socket.fetchBlocklist() : null;
-    if (!probe) return;
+    if (!this._serverProbeMethod(socket)) return;
     this.lastHealthProbeAt = Date.now();
     let operation;
     operation = (async () => {
       try {
-        await this._boundedControl(probe, { timeoutMs: Math.min(this.controlTimeoutMs, 10000) });
+        await this._probeAuthenticatedServer(socket, { timeoutMs: Math.min(this.controlTimeoutMs, 10000) });
         this._assertTransport(socket, generation);
         const recovered = this.healthFailures > 0;
         this.healthFailures = 0;

@@ -234,10 +234,10 @@ test('falhas permanentes da captura são mostradas separadamente da fila elegív
 
 
 test('R10 opening a socket does not announce an operational session until authenticated probe succeeds', async t => {
- let release;const probe=new Promise(r=>release=r);const f=await fixture(t,{probe:()=>probe});assert.equal(f.adapter.status.state,'connecting');assert.equal(f.adapter.status.operationalState,'synchronizing');assert.equal(f.adapter.getConnectionReadiness().ready,false);release([]);await settle();assert.equal(f.adapter.status.state,'connected');assert.equal(f.adapter.status.serverAuthenticated,true);
+ let release;const probe=new Promise(r=>release=r);const f=await fixture(t,{probe:()=>probe});assert.equal(f.adapter.status.state,'connecting');assert.equal(f.adapter.status.operationalState,'authenticating');assert.equal(f.adapter.getConnectionReadiness().ready,false);release([]);await settle();assert.equal(f.adapter.status.state,'connected');assert.equal(f.adapter.status.serverAuthenticated,true);
 });
 test('R10 failed authenticated probe stays disconnected and preserves protected credentials', async t => {
- const f=await fixture(t,{probe:async()=>{throw Error('Servidor indisponível');}});await settle();assert.equal(f.adapter.status.state,'disconnected');assert.equal(f.adapter.status.errorCode,'WA_RECOVERY_DEADLINE');assert.equal(f.adapter.status.retryable,true);
+ const f=await fixture(t,{probe:async()=>{throw Error('Servidor indisponível');}});await new Promise(r=>setTimeout(r,140));assert.equal(f.adapter.status.state,'disconnected');assert.equal(f.adapter.status.errorCode,'WA_AUTH_PROBE_FAILED');assert.equal(f.adapter.status.retryable,true);
 });
 test('R10 private opportunity identity resolves actual participant PN and authenticated LID without group substitution',async t=>{
  const f=await fixture(t);let result=await f.adapter.resolveParticipantNumber({senderId:`${OWNER_PHONE}@s.whatsapp.net`,senderPhone:OWNER_PHONE});assert.equal(result.phone,OWNER_PHONE);const lid='9912345678@lid';f.socket.signalRepository={lidMapping:{getPNForLID:async()=>`${OWNER_PHONE}@s.whatsapp.net`}};result=await f.adapter.resolveParticipantNumber({senderId:lid});assert.equal(result.phone,OWNER_PHONE);await assert.rejects(f.adapter.resolveParticipantNumber({senderId:GROUP}),/identidade|participante|telefone/i);await assert.rejects(f.adapter.resolveParticipantNumber({senderId:`${OWNER_PHONE}@s.whatsapp.net`,senderPhone:'5562999990999'}),{code:'OP_PRIVATE_IDENTITY_CONFLICT'});

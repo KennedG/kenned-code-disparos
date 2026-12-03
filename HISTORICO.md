@@ -1,6 +1,6 @@
 # Histórico de versões
 
-Revisão mais recente para validação: **estabilidade de conexão R15**, mantendo a linha 2.3.2. Corrige encerramento por uma falha isolada do monitor, reinício de pareamento fora da trava, tentativas em sessão substituída e orçamento de recuperação em conexões instáveis. Preserva a correção de QR R14, a sessão única e a fila coordenada entre Disparos e Automação. 1.623 testes automatizados aprovados; Windows físico e conta autenticada permanecem pendentes. Veja `RESULTADOS-ESTABILIDADE.md` e `docs/ESTABILIDADE-WHATSAPP.md`. A organização no Drive continua separada.
+Revisão mais recente para validação: **conexão e autenticação R16**, na linha 2.3.2. Remove a dependência indevida da lista de bloqueados para verificar a sessão, trata a falha inicial transitória, separa os prazos de autenticação/sincronização e registra falhas no mesmo rastreamento do transporte. Preserva R14/R15 e a sessão compartilhada. 1.635 testes aprovados; conta do cliente e Windows físico ainda exigem validação. Veja `RESULTADOS-CONEXAO.md` e `docs/CONEXAO-AUTENTICACAO.md`.
 
 - v1.0.0
 - v1.0.1

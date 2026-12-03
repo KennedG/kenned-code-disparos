@@ -755,7 +755,9 @@ class AlertService extends EventEmitter {
   async _onStatus(status) {
     if (this.closed || !status) return;
     const previous = this.previousState;
-    if(previous!==status.state){this.connectionPhaseAt=this.now();this.connectionStalled=false;}
+    const phase=status.operationalState||status.state;
+    if(previous!==status.state||this.previousOperationalState!==phase){this.connectionPhaseAt=this.now();this.connectionStalled=false;}
+    this.previousOperationalState=phase;
     this.previousState = status.state;
     if (status.state !== 'connected' || !this._connectionReady(status)) this.healthySince = null;
     if (status.state === 'connected') {

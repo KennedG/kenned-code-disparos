@@ -1,3 +1,5 @@
+> **Abertura da sessão:** verificação nativa autenticada, sem depender da lista de bloqueados; sincronização com prazo configurado e falhas rastreadas após o transporte. Consulte [atualização e recuperação](docs/CONEXAO-AUTENTICACAO.md) e [resultados](RESULTADOS-CONEXAO.md).
+
 > **Estabilidade da conexão:** falha isolada de verificação não encerra a sessão; reinício de pareamento exclusivo, tratamento de sessão substituída e tentativas limitadas em conexões instáveis. Veja [atualização e recuperação](docs/ESTABILIDADE-WHATSAPP.md) e [testes executados](RESULTADOS-ESTABILIDADE.md).
 
 > **Correção de QR:** consulta e alternativa de protocolo verificadas, diagnóstico de conexão e recuperação com sessão criptografada preservada. Veja [como atualizar sem apagar o AppData](docs/CORRECAO-QR.md).
@@ -15,7 +17,7 @@ Revisão integrada da linha existente, sem vendas, caixa, financeiro, estoque co
 - [Testes e comparação de desempenho](docs/RESULTADOS-DA-REVISAO.md)
 - [Comandos de Excel](docs/COMANDOS-EXCEL-2.3.1.md)
 
-**Revisão para validação:** 1.623 testes automatizados passaram; 100 ciclos de recuperação foram exercitados com sockets controlados. A conexão anônima real recebeu QR do WhatsApp, sem parear conta ou enviar mensagens. Instalação física no Windows, DPAPI e estabilidade prolongada com conta autenticada continuam pendentes. O pacote é um pré-lançamento para validação, sem atualização automática dos clientes.
+**Revisão para validação:** 1.635 testes automatizados passaram; 100 ciclos de recuperação foram exercitados com sockets controlados. A conexão anônima real recebeu QR do WhatsApp, sem parear conta ou enviar mensagens. Instalação física no Windows, DPAPI e estabilidade prolongada com conta autenticada continuam pendentes. O pacote é um pré-lançamento para validação, sem atualização automática dos clientes.
 
 A integração Baileys é **não oficial**. Os dados, perfil Windows, identidade de atualização, licenciamento e recursos existentes foram preservados. A interface oculta o versionamento; o versionamento técnico continua nos metadados para compatibilidade.
 
